@@ -912,8 +912,8 @@ be read, written or deleted.
         "changelog:collect": "changelog-fragments collect",
         "ci:test:changelog": "changelog-fragments check @no_additional_args",
         "ci:test:php:cgl": [
-            "@ci:test:changelog",
-            "php-cs-fixer check --config Build/.php-cs-fixer.dist.php"
+            "php-cs-fixer check --config Build/.php-cs-fixer.dist.php",
+            "@ci:test:changelog"
         ]
     }
 }
@@ -922,7 +922,10 @@ be read, written or deleted.
 The check needs the installed package, so, like `check-phpunit-config`, it cannot
 run in the repo-checks job of `ci.yml`, which skips `composer install`. The CGL
 job calls `composer ci:test:php:cgl` after `composer install` and without
-arguments, so chain it there. `@no_additional_args` (Composer 2.8) keeps options
+arguments, so chain it there, after the code-style step. Where that step is the
+`sh -c` wrapper that falls back to `Build/Scripts/runTests.sh` outside CI, it is
+what installs the dependencies on a fresh clone; chained before it, the check
+exits 127 because the bin is not there yet. `@no_additional_args` (Composer 2.8) keeps options
 forwarded to the chain (`composer ci:test:php:cgl -- --using-cache=no`) away from
 the check, which refuses them; the fixer still receives them. Composer before 2.8
 passes the marker on as an argument, and the check ignores it. With `skip-paths` matching `*.md`, a pull request
