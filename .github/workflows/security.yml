@@ -1534,7 +1534,7 @@ jobs:
         # the queue; the push to the default branch uploads the result.
         # netresearch/.github codeql.yml turns its upload off the same way.
         if: always() && github.event_name != 'merge_group'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: opengrep.sarif
           category: opengrep
