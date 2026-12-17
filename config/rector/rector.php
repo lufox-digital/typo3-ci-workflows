@@ -78,6 +78,7 @@ use Rector\Php80\Rector\Class_\ClassPropertyAssignToConstructorPromotionRector;
 use Rector\Set\ValueObject\LevelSetList;
 use Rector\Set\ValueObject\SetList;
 use Rector\TypeDeclaration\Rector\Class_\TypedPropertyFromCreateMockAssignRector;
+use Ssch\TYPO3Rector\Notifications\Christmas2026;
 use Ssch\TYPO3Rector\Set\Typo3LevelSetList;
 use Ssch\TYPO3Rector\TYPO313\v4\MigratePluginContentElementAndPluginSubtypesRector;
 
@@ -212,5 +213,12 @@ return static function (RectorConfig $rectorConfig, string $projectRoot = '', ar
         // one-line guard is the TYPO3 convention; Rector 2.9.3 reports it in
         // every extension that uses it, which turns their Rector job red.
         InlineIfToExplicitIfRector::class,
+
+        // ssch/typo3-rector 3.19.0 adds this rule to every Typo3LevelSetList.
+        // It changes no code: its constructor prints a donation notice and
+        // exits 1, so every Rector run fails, --dry-run included. Skipping it
+        // is the switch the notice names. Older versions lack the class,
+        // and a skip entry for a missing class is ignored.
+        Christmas2026::class,
     ]);
 };
