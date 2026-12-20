@@ -1381,7 +1381,7 @@ return static function (RectorConfig $rectorConfig) use ($configure): void {
 | Option | Values | Effect |
 |---|---|---|
 | `tests` | `true`, `false` | `Tests/` joins the paths when the directory exists. Without the option an extension has to re-declare every path to add it, because `paths()` replaces the list. |
-| `php` | `'8.2'` to `'8.5'` | The lowest PHP version the extension supports: sets `phpVersion()` and adds the matching `LevelSetList::UP_TO_PHP_*` set. Default `'8.2'`. |
+| `php` | `'8.2'` to `'8.5'` | The lowest PHP version the extension supports: sets `phpVersion()` and selects the matching PHP rules with `withPhpSets()`. Default `'8.2'`. |
 | `typo3` | `12`, `13`, `14` | The lowest TYPO3 major version the extension supports: adds `Typo3LevelSetList::UP_TO_TYPO3_<n>`. With `14` the rule `MigratePluginContentElementAndPluginSubtypesRector` is skipped. |
 
 An unknown option or value throws an `InvalidArgumentException`, and so does an option without the project root.

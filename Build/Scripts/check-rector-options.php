@@ -14,7 +14,7 @@ declare(strict_types=1);
 use Rector\Config\RectorConfig;
 use Rector\Configuration\Option;
 use Rector\Configuration\Parameter\SimpleParameterProvider;
-use Rector\Set\ValueObject\LevelSetList;
+use Rector\Set\ValueObject\SetList;
 use Rector\TypeDeclaration\Rector\Class_\TypedPropertyFromCreateMockAssignRector;
 use Ssch\TYPO3Rector\Set\Typo3LevelSetList;
 use Ssch\TYPO3Rector\TYPO313\v4\MigratePluginContentElementAndPluginSubtypesRector;
@@ -71,7 +71,7 @@ $cases  = [
         [],
         static fn (array $r): bool => $r['paths'] === ['Classes', 'Configuration', 'ext_emconf.php', 'ext_localconf.php']
             && $r['php'] === 80200
-            && in_array(LevelSetList::UP_TO_PHP_82, $r['sets'], true)
+            && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true)
             && !in_array($plugin, $r['skip'], true),
     ],
     'tests adds Tests/' => [
@@ -91,22 +91,19 @@ $cases  = [
     ],
     'php 8.2 sets the version and the level set' => [
         ['php' => '8.2'],
-        static fn (array $r): bool => $r['php'] === 80200 && in_array(LevelSetList::UP_TO_PHP_82, $r['sets'], true)
-            && !in_array(LevelSetList::UP_TO_PHP_83, $r['sets'], true),
+        static fn (array $r): bool => $r['php'] === 80200 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
     ],
     'php 8.3 sets the version and the level set' => [
         ['php' => '8.3'],
-        static fn (array $r): bool => $r['php'] === 80300 && in_array(LevelSetList::UP_TO_PHP_83, $r['sets'], true)
-            && !in_array(LevelSetList::UP_TO_PHP_84, $r['sets'], true),
+        static fn (array $r): bool => $r['php'] === 80300 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
     ],
     'php 8.4 sets the version and the level set' => [
         ['php' => '8.4'],
-        static fn (array $r): bool => $r['php'] === 80400 && in_array(LevelSetList::UP_TO_PHP_84, $r['sets'], true)
-            && !in_array(LevelSetList::UP_TO_PHP_85, $r['sets'], true),
+        static fn (array $r): bool => $r['php'] === 80400 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
     ],
     'php 8.5 sets the version and the level set' => [
         ['php' => '8.5'],
-        static fn (array $r): bool => $r['php'] === 80500 && in_array(LevelSetList::UP_TO_PHP_85, $r['sets'], true),
+        static fn (array $r): bool => $r['php'] === 80500 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
     ],
     'typo3 12 adds its level set and keeps the plugin rule' => [
         ['typo3' => 12],
