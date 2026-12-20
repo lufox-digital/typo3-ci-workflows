@@ -38,6 +38,10 @@ def check(
     php="",
     cells=None,
     reduced=None,
+    versions=None,
+    expected_versions=None,
+    coverage=False,
+    exclusions=(),
 ):
     with tempfile.NamedTemporaryFile() as output:
         env = dict(
@@ -45,8 +49,13 @@ def check(
             GITHUB_OUTPUT=output.name,
             SKIP_RUNNER_PIN=enabled,
             PIN_PHP=php,
+            STANDARD_VERSIONS=json.dumps(versions) if versions is not None else "",
+            COVERAGE=json.dumps(coverage),
+            EXCLUSIONS=json.dumps(exclusions),
             COMPACT_MATRIX=json.dumps(cells),
             EVENT=event,
+            REF_NAME="feature",
+            DEFAULT_BRANCH="main",
             SKIP_PATHS="",
             PR_BASE_SHA="base",
             PR_HEAD_SHA="head",
@@ -58,6 +67,9 @@ def check(
         )
         values = dict(
             line.split("=", 1) for line in output.read().decode().splitlines()
+        )
+        assert json.loads(values.get("pin-versions", "null")) == expected_versions, (
+            values
         )
         assert values["run"] == expected, files
         assert json.loads(values.get("pin-matrix", "null")) == reduced, values
@@ -99,3 +111,17 @@ check("true", [dict(pin, patch=patch.replace("b" * 40, "a" * 40))], **compact)
 check("true", [pin], enabled="false", php="8.1", cells=matrix)
 check("true", [pin], enabled="false", php="8.4", cells=matrix[:5] + matrix[6:])
 check("true", [pin], enabled="false", php="8.3", cells=matrix, reduced=matrix[:6])
+
+standard = {
+    "enabled": "false",
+    "php": "8.4",
+    "versions": ["8.2", "8.3", "8.4", "8.5", "8.6"],
+}
+check("true", [pin], **standard, expected_versions=["8.2", "8.4"])
+check("true", [pin], **standard, event="merge_group")
+check("true", [pin], **standard, event="push")
+check("true", [pin], **standard, coverage=True)
+check("true", [pin], **standard, exclusions=[{"php": "8.4"}])
+check("true", [pin, {"filename": "composer.lock"}], **standard)
+check("true", [pin], **dict(standard, php="8.1"))
+check("true", [pin], **dict(standard, php="8.2"))
