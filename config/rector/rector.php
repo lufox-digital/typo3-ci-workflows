@@ -51,7 +51,7 @@
  *
  *   - tests: Tests/ joins the paths when the directory exists.
  *   - php:   8.2 to 8.5. Sets phpVersion() and adds the matching
- *            LevelSetList::UP_TO_PHP_* set. Without it: 8.2.
+ *            PHP rules through withPhpSets(). Without it: 8.2.
  *   - typo3: 12, 13 or 14. Adds Typo3LevelSetList::UP_TO_TYPO3_<n>. With 14,
  *            MigratePluginContentElementAndPluginSubtypesRector is skipped.
  *            TYPO3 14 registers every plugin as a content element, and the
@@ -75,7 +75,6 @@ use Rector\DeadCode\Rector\ClassMethod\RemoveUselessParamTagRector;
 use Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector;
 use Rector\DeadCode\Rector\Property\RemoveUselessVarTagRector;
 use Rector\Php80\Rector\Class_\ClassPropertyAssignToConstructorPromotionRector;
-use Rector\Set\ValueObject\LevelSetList;
 use Rector\Set\ValueObject\SetList;
 use Rector\TypeDeclaration\Rector\Class_\TypedPropertyFromCreateMockAssignRector;
 use Ssch\TYPO3Rector\Notifications\Christmas2026;
@@ -90,10 +89,10 @@ require_once __DIR__ . '/removed-classes.php';
  */
 return static function (RectorConfig $rectorConfig, string $projectRoot = '', array $options = []): void {
     $phpLevels = [
-        '8.2' => [80200, LevelSetList::UP_TO_PHP_82],
-        '8.3' => [80300, LevelSetList::UP_TO_PHP_83],
-        '8.4' => [80400, LevelSetList::UP_TO_PHP_84],
-        '8.5' => [80500, LevelSetList::UP_TO_PHP_85],
+        '8.2' => 80200,
+        '8.3' => 80300,
+        '8.4' => 80400,
+        '8.5' => 80500,
     ];
     $typo3Levels = [
         12 => Typo3LevelSetList::UP_TO_TYPO3_12,
@@ -150,9 +149,7 @@ return static function (RectorConfig $rectorConfig, string $projectRoot = '', ar
             __DIR__ . '/../phpstan/phpstan-rector.neon',
         );
 
-        [$phpVersion, $phpLevelSet] = $phpLevels[$php];
-        $rectorConfig->phpVersion($phpVersion);
-        $rectorConfig->sets([$phpLevelSet]);
+        $rectorConfig->phpVersion($phpLevels[$php]);
 
         if ($typo3 !== null) {
             $rectorConfig->sets([$typo3Levels[$typo3]]);
@@ -182,8 +179,11 @@ return static function (RectorConfig $rectorConfig, string $projectRoot = '', ar
         SetList::DEAD_CODE,
         SetList::PRIVATIZATION,
         SetList::TYPE_DECLARATION,
-        LevelSetList::UP_TO_PHP_82,
     ]);
+
+    // Rector 2.9.7 maps the old level constants to an empty set.
+    $phpSets = RectorConfig::configure()->withPhpSets(...['php' . str_replace('.', '', $php) => true]);
+    $phpSets($rectorConfig);
 
     // Common skips — rules that cause issues across TYPO3 extensions
     $rectorConfig->skip([

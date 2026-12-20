@@ -234,6 +234,7 @@ jobs:
 | `remove-dev-deps` | string | `'[]'` | JSON array of dev deps that `composer remove --dev --no-update` drops per cell before the install. `only-for` keeps a dep only on the TYPO3 lines it lists (`"^12\|^13"`, prefix match on the matrix value); `remove-for-php` drops it on the PHP versions it lists (`"8.6"`, exact or minor match on the matrix value), for a dev dep that does not install on a new PHP yet. An entry may carry both; an entry with neither is skipped with a warning. Example: `[{"dep":"saschaegerer/phpstan-typo3","only-for":"^13"},{"dep":"georgringer/news","remove-for-php":"8.6"}]` |
 | `lowest-deps` | boolean | `false` | Run one extra cell with the lowest installable dependencies (`composer update --prefer-lowest --prefer-stable`; with `roave/security-advisories`, the lowest release without a known advisory) on the lowest php/typo3 cell of the matrix. See [Lowest and pinned dependencies](#lowest-and-pinned-dependencies). |
 | `pin-packages` | string | `''` | Space-separated `vendor/package:constraint` pairs applied in that extra cell only (e.g. `guzzlehttp/guzzle:^7.10`). Set alone, it runs the cell with the newest versions of everything else. |
+| `skip-runner-pin-only` | boolean | `false` | Opt in on additional database matrices only. Skip a Renovate PR when the complete change is a harden-runner pin refresh in `.github/workflows/checks.yml`. Keep the main matrix and security checks enabled. Push and merge queue runs are unaffected. |
 | `skip-paths` | string | `''` | Newline-separated globs. On `pull_request` only, skip the whole workflow when **every** changed file matches. See [Path gating](#path-gating). |
 | `compact-jobs` | boolean | `false` | Opt in to combined SQLite unit/functional cells, lint inside one cell per PHP, and compatible combined quality checks. See [Compact CI](#compact-ci). |
 | `upload-docs-artifact` | boolean | `false` | Upload the CI documentation render as the existing `documentation` PR artifact. |
@@ -1380,7 +1381,7 @@ return static function (RectorConfig $rectorConfig) use ($configure): void {
 | Option | Values | Effect |
 |---|---|---|
 | `tests` | `true`, `false` | `Tests/` joins the paths when the directory exists. Without the option an extension has to re-declare every path to add it, because `paths()` replaces the list. |
-| `php` | `'8.2'` to `'8.5'` | The lowest PHP version the extension supports: sets `phpVersion()` and adds the matching `LevelSetList::UP_TO_PHP_*` set. Default `'8.2'`. |
+| `php` | `'8.2'` to `'8.5'` | The lowest PHP version the extension supports: sets `phpVersion()` and selects the matching PHP rules with `withPhpSets()`. Default `'8.2'`. |
 | `typo3` | `12`, `13`, `14` | The lowest TYPO3 major version the extension supports: adds `Typo3LevelSetList::UP_TO_TYPO3_<n>`. With `14` the rule `MigratePluginContentElementAndPluginSubtypesRector` is skipped. |
 
 An unknown option or value throws an `InvalidArgumentException`, and so does an option without the project root.
