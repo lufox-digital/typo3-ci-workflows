@@ -30,12 +30,22 @@ pin = {
 }
 
 
-def check(expected, files, enabled="true", event="pull_request"):
+def check(
+    expected,
+    files,
+    enabled="true",
+    event="pull_request",
+    php="",
+    cells=None,
+    reduced=None,
+):
     with tempfile.NamedTemporaryFile() as output:
         env = dict(
             os.environ,
             GITHUB_OUTPUT=output.name,
             SKIP_RUNNER_PIN=enabled,
+            PIN_PHP=php,
+            COMPACT_MATRIX=json.dumps(cells),
             EVENT=event,
             SKIP_PATHS="",
             PR_BASE_SHA="base",
@@ -46,7 +56,11 @@ def check(expected, files, enabled="true", event="pull_request"):
         subprocess.run(
             ["bash", "-c", 'gh() { echo "$RESPONSE"; }\n' + script], check=True, env=env
         )
-        assert output.read().decode().strip() == f"run={expected}", files
+        values = dict(
+            line.split("=", 1) for line in output.read().decode().splitlines()
+        )
+        assert values["run"] == expected, files
+        assert json.loads(values.get("pin-matrix", "null")) == reduced, values
 
 
 check("false", [pin])
@@ -65,3 +79,23 @@ for change in (
     {"patch": patch.replace("step-security", "another-owner")},
 ):
     check("true", [dict(pin, **change)])
+
+matrix = [
+    {
+        "php": version,
+        "typo3": core,
+        "primary": version == "8.2" and core == "^13.4",
+        "functional_coverage": version == "8.4",
+    }
+    for version in ("8.2", "8.3", "8.4", "8.5", "8.6")
+    for core in ("^13.4", "^14.3")
+]
+compact = {"enabled": "false", "php": "8.4", "cells": matrix}
+keep = matrix[:2] + matrix[4:6]
+check("true", [pin], **compact, reduced=keep)
+check("true", [pin], **compact, event="merge_group")
+check("true", [pin, {"filename": "composer.json"}], **compact)
+check("true", [dict(pin, patch=patch.replace("b" * 40, "a" * 40))], **compact)
+check("true", [pin], enabled="false", php="8.1", cells=matrix)
+check("true", [pin], enabled="false", php="8.4", cells=matrix[:5] + matrix[6:])
+check("true", [pin], enabled="false", php="8.3", cells=matrix, reduced=matrix[:6])
