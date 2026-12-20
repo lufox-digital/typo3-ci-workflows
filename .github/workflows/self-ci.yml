@@ -77,6 +77,8 @@ jobs:
 
       - name: Run actionlint
         run: ./actionlint -color
+      - name: Test runner pin preflight
+        run: python3 scripts/test-runner-pin-preflight.py
 
   lint-php:
     name: Lint PHP

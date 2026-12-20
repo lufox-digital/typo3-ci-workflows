@@ -248,6 +248,14 @@ on:
         default: false
 
       # Path gating
+      runner-pin-test-php:
+        description: >-
+          Additional PHP version to retain alongside the primary version in compact
+          tests for isolated Renovate harden-runner updates. Leave empty for the
+          full matrix. Both versions must cover every retained TYPO3 target.
+        type: string
+        default: ''
+
       skip-runner-pin-only:
         description: Skip this matrix on Renovate PRs that only refresh harden-runner pins in checks.yml.
         type: boolean
@@ -500,7 +508,7 @@ jobs:
     timeout-minutes: 1
     outputs:
       run: ${{ steps.gate.outputs.run }}
-      compact-matrix: ${{ steps.compact.outputs.matrix }}
+      compact-matrix: ${{ steps.gate.outputs.pin-matrix || steps.compact.outputs.matrix }}
       tooling-php: ${{ steps.compact.outputs.tooling-php }}
       test-timeout: ${{ steps.compact.outputs.test-timeout }}
       server-matrix: ${{ steps.server.outputs.matrix }}
@@ -621,6 +629,8 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          PIN_PHP: ${{ inputs.compact-jobs && github.event.pull_request.user.login == 'renovate[bot]' && inputs.runner-pin-test-php || '' }}
+          COMPACT_MATRIX: ${{ steps.compact.outputs.matrix }}
           SKIP_RUNNER_PIN: ${{ inputs.skip-runner-pin-only && github.event.pull_request.user.login == 'renovate[bot]' }}
           SKIP_PATHS: ${{ inputs.skip-paths }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -630,7 +640,11 @@ jobs:
 
           # Path gate — pull_request only. merge_group and push are never gated:
           # nothing may reach the default branch unvalidated.
-          if [ "$EVENT" = "pull_request" ] && { [ "$SKIP_RUNNER_PIN" = true ] || [ -n "$(printf %s "$SKIP_PATHS" | tr -d '[:space:]')" ]; }; then
+          check_pin=false
+          if [ "$SKIP_RUNNER_PIN" = true ] || [ -n "$PIN_PHP" ]; then
+            check_pin=true
+          fi
+          if [ "$EVENT" = "pull_request" ] && { [ "$check_pin" = true ] || [ -n "${SKIP_PATHS//[[:space:]]/}" ]; }; then
             # The compare endpoint lives under the Contents API, so it needs only
             # `contents: read` — the scope every caller already grants. The
             # pulls/{n}/files endpoint would need `pull-requests: read`, which
@@ -652,9 +666,9 @@ jobs:
               exit 0
             fi
 
-            # Require the entire edit, including every occurrence of the pin.
+            # Validate every changed line in the patch.
             # Missing or truncated patches cannot justify skipping a matrix.
-            if [ "$SKIP_RUNNER_PIN" = true ] && [ "$count" -eq 1 ] && jq -e '
+            if [ "$check_pin" = true ] && [ "$count" -eq 1 ] && jq -e '
               .files[0] |
               select(.filename == ".github/workflows/checks.yml" and .status == "modified" and (.patch | type == "string")) |
               def pins($sign): [.patch | split("\n")[] | select(startswith($sign)) | .[1:]];
@@ -663,10 +677,26 @@ jobs:
               ($new | length) == .additions and ($old | length) == .deletions and
               all(($new + $old)[]; test("^        uses: step-security/harden-runner@[a-f0-9]{40} # v[0-9]+[.][0-9]+[.][0-9]+$")) and
               ($new | unique | length) == 1 and ($old | unique | length) == 1 and
-              $new != $old and
+              ($new[0] | split(" #")[0]) != ($old[0] | split(" #")[0]) and
               (.patch | split("\n") | [ .[] | .[0:1] ] | join("") | test("^(@| |-\\+)+$"))
             ' <<< "$compare" >/dev/null; then
-              echo "run=false" >> "$GITHUB_OUTPUT"
+              if [ -n "$PIN_PHP" ]; then
+                # Preserve the primary lint job and every functional coverage cell.
+                # If either version lacks a TYPO3 target, keep the full matrix.
+                if reduced=$(jq -ce --arg php "$PIN_PHP" '
+                  . as $cells | (map(.typo3) | unique) as $targets |
+                  (map(select(.primary)) | first.php) as $primary |
+                  select($primary != null and ($targets | length) > 0) |
+                  select(all([$primary, $php][]; . as $version |
+                    ([ $cells[] | select(.php == $version) | .typo3 ] | unique) == $targets)) |
+                  map(select(.php == $primary or .php == $php or .functional_coverage))
+                ' <<< "$COMPACT_MATRIX"); then
+                  echo "pin-matrix=$reduced" >> "$GITHUB_OUTPUT"
+                fi
+                echo "run=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "run=false" >> "$GITHUB_OUTPUT"
+              fi
               echo "::notice::preflight: only harden-runner pins changed in checks.yml."
               exit 0
             fi
