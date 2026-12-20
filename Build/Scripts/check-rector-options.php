@@ -89,22 +89,6 @@ $cases  = [
         ['tests' => false],
         static fn (array $r): bool => !in_array('Tests', $r['paths'], true),
     ],
-    'php 8.2 sets the version and the level set' => [
-        ['php' => '8.2'],
-        static fn (array $r): bool => $r['php'] === 80200 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
-    ],
-    'php 8.3 sets the version and the level set' => [
-        ['php' => '8.3'],
-        static fn (array $r): bool => $r['php'] === 80300 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
-    ],
-    'php 8.4 sets the version and the level set' => [
-        ['php' => '8.4'],
-        static fn (array $r): bool => $r['php'] === 80400 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
-    ],
-    'php 8.5 sets the version and the level set' => [
-        ['php' => '8.5'],
-        static fn (array $r): bool => $r['php'] === 80500 && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
-    ],
     'typo3 12 adds its level set and keeps the plugin rule' => [
         ['typo3' => 12],
         static fn (array $r): bool => in_array(Typo3LevelSetList::UP_TO_TYPO3_12, $r['sets'], true)
@@ -147,6 +131,14 @@ $cases  = [
         static fn (array $r): bool => str_contains($r['error'] ?? '', '"tests" must be a bool'),
     ],
 ];
+
+foreach (['8.2' => 80200, '8.3' => 80300, '8.4' => 80400, '8.5' => 80500] as $version => $versionId) {
+    $cases["php {$version} selects the version and PHP rules"] = [
+        ['php' => $version],
+        static fn (array $r): bool => $r['php'] === $versionId
+            && in_array(SetList::PHP_VERSION_BASED_SET, $r['sets'], true),
+    ];
+}
 
 $failures = 0;
 foreach ($cases as $name => [$options, $assert]) {
