@@ -682,7 +682,7 @@ jobs:
             | length < 100
               and any(.[]; .type == "merge_queue")
               and any($contexts[]; endswith("/ All CI checks"))
-              and all($contexts[]; test("\\((PHP )?[0-9]+\\.[0-9]+[,)]") | not)
+              and all($contexts[]; test("\\((PHP )?[0-9]+(\\.[0-9]+)+[,)]") | not)
           ' <<< "$rules" > /dev/null 2>&1 \
             || full "$BASE_REF has no merge queue, does not require All CI checks, or requires a PHP cell"
 

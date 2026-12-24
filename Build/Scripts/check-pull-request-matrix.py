@@ -138,6 +138,8 @@ def main() -> int:
         "required PHPStan cell": [*GOOD_RULES, required("ci / PHPStan (8.4, ^14.3)")],
         "required compact cell": [*GOOD_RULES, required("ci / Tests (PHP 8.4, TYPO3 ^14.3)")],
         "required lint cell": [*GOOD_RULES, required("ci / Lint (8.2)")],
+        "required PHPStan cell with a patch version": [*GOOD_RULES, required("ci / PHPStan (8.4.1, ^14.3)")],
+        "required compact cell with a patch version": [*GOOD_RULES, required("ci / Tests (PHP 8.4.1, TYPO3 ^14.3)")],
         "a full page of rules": GOOD_RULES + [{"type": "deletion"}] * 98,
     }.items():
         assert "full matrix" in check(label, every, rules=rules, **bounds).log, label
