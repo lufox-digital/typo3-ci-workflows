@@ -205,6 +205,7 @@ jobs:
 | `php-versions` | string | `'["8.5"]'` | JSON array of PHP versions |
 | `typo3-versions` | string | `'["^13.4"]'` | JSON array of TYPO3 versions |
 | `matrix-exclude` | string | `'[]'` | JSON array of `{php, typo3}` combinations to exclude |
+| `pull-request-matrix` | string | `full` | `full` or `bounds`. With `bounds`, a pull request into a branch with a merge queue runs only the ends of the PHP/TYPO3 matrix; the queue runs all of it. Any other value fails preflight. See [Pull request matrix](#pull-request-matrix). |
 | `rector-php-version` | string | `''` | PHP version for the Rector job; empty falls back to `php-versions[0]`. Set it when `php-versions` varies by event — see below |
 | `cgl-php-version` | string | `''` | PHP version for the Code Style job; empty falls back to `php-versions[0]`. Set it when the code style toolchain needs a newer PHP than the repo's support floor (the dev meta-package requires `php ^8.2`) |
 | `typo3-packages` | string | `'["typo3/cms-core"]'` | JSON array of TYPO3 packages to require, per `typo3-versions` line, with `composer require --no-update` before `composer install`. A committed `composer.lock` is installed as it is wherever it can serve the cell. Where it cannot — install exits 4 because the locked TYPO3 lies outside the cell's line, or exits 2 with `php` as the only failing requirement of `composer check-platform-reqs --lock` because the lock was built on a newer PHP — the cell runs a full `composer update --with-all-dependencies` instead and says so in a notice. Only a lock in sync with the committed `composer.json` (same `content-hash`) is re-resolved: a stale lock is not re-resolved and fails the cell with an error, while a stale lock the cell can install still installs with Composer's warning, as before. No fallback runs when `config.platform.php` is set (in `composer.json` or the global Composer config), since the update would resolve for that PHP rather than the cell's. A missing or failing `ext-*`, and any other install failure, fails the cell. |
@@ -234,7 +235,7 @@ jobs:
 | `remove-dev-deps` | string | `'[]'` | JSON array of dev deps that `composer remove --dev --no-update` drops per cell before the install. `only-for` keeps a dep only on the TYPO3 lines it lists (`"^12\|^13"`, prefix match on the matrix value); `remove-for-php` drops it on the PHP versions it lists (`"8.6"`, exact or minor match on the matrix value), for a dev dep that does not install on a new PHP yet. An entry may carry both; an entry with neither is skipped with a warning. Example: `[{"dep":"saschaegerer/phpstan-typo3","only-for":"^13"},{"dep":"georgringer/news","remove-for-php":"8.6"}]` |
 | `lowest-deps` | boolean | `false` | Run one extra cell with the lowest installable dependencies (`composer update --prefer-lowest --prefer-stable`; with `roave/security-advisories`, the lowest release without a known advisory) on the lowest php/typo3 cell of the matrix. See [Lowest and pinned dependencies](#lowest-and-pinned-dependencies). |
 | `pin-packages` | string | `''` | Space-separated `vendor/package:constraint` pairs applied in that extra cell only (e.g. `guzzlehttp/guzzle:^7.10`). Set alone, it runs the cell with the newest versions of everything else. |
-| `runner-pin-test-php` | string | `''` | Check required job names before opting in. Standard unit and SQLite jobs keep the full matrix when coverage or matrix exclusions are configured. Server database jobs, PHPStan and lint are unchanged. For isolated Renovate harden-runner SHA changes in `checks.yml`, keep the primary PHP version, this PHP version and all functional coverage cells. If either version misses a TYPO3 target the full matrix runs. Leave empty when other test cells are required. Takes precedence over `skip-runner-pin-only`. |
+| `runner-pin-test-php` | string | `''` | Check required job names before opting in. Standard unit and SQLite jobs keep the full matrix when coverage or matrix exclusions are configured. Server database jobs, PHPStan and lint are unchanged. For isolated Renovate harden-runner SHA changes in `checks.yml`, keep the primary PHP version, this PHP version and all functional coverage cells. If either version misses a TYPO3 target the full matrix runs. Leave empty when other test cells are required. Takes precedence over `skip-runner-pin-only`. Has no effect where `pull-request-matrix: bounds` reduces the matrix. |
 | `skip-runner-pin-only` | boolean | `false` | Opt in on additional database matrices only. Skip a Renovate PR when the complete change is a harden-runner pin refresh in `.github/workflows/checks.yml`. Keep the main matrix and security checks enabled. Push and merge queue runs are unaffected. |
 | `skip-paths` | string | `''` | Newline-separated globs. On `pull_request` only, skip the whole workflow when **every** changed file matches. See [Path gating](#path-gating). |
 | `compact-jobs` | boolean | `false` | Opt in to combined SQLite unit/functional cells, lint inside one cell per PHP, and compatible combined quality checks. See [Compact CI](#compact-ci). |
@@ -264,11 +265,36 @@ Commands are auto-detected from composer scripts (in order):
 - **Functional tests:** `ci:test:php:functional` (+ `--no-coverage`/`--coverage-clover`), `ci:tests:functional`, `check:tests:functional`, `test:functional`
 - **Acceptance tests:** `ci:test:php:acceptance` (+ `--no-coverage`/`--coverage-clover`)
 
-CGL and Rector run on a single PHP version — `php-versions[0]`, or `cgl-php-version` / `rector-php-version` when the respective input is set. PHPStan and tests run on the full matrix.
+CGL and Rector run on a single PHP version — `php-versions[0]`, or `cgl-php-version` / `rector-php-version` when the respective input is set. PHPStan and tests run on the full matrix, unless `pull-request-matrix: bounds` reduces it for a pull request.
+
+### Pull request matrix
+
+A merge queue runs the full matrix on the tree that lands on the default branch. With `pull-request-matrix: bounds`, the pull request run before it covers only these cells of `php-versions` × `typo3-versions` minus `matrix-exclude`:
+
+- the lowest cell: the lowest PHP version on the lowest TYPO3 version,
+- the highest cell: the highest PHP version on the highest TYPO3 version,
+- for each TYPO3 major strictly between those two, its highest cell,
+- in [compact mode](#compact-ci), also the cell that checks `ext_emconf.php` and `.gitattributes`.
+
+This applies to PHPStan and to the unit, functional, acceptance and compact tests. The `functional-db-matrix` rows and all single-cell jobs run as before, and so does the lint job, which covers every PHP version. In compact mode the test cells run the PHP syntax check, so a reduced pull request run checks only the PHP versions that keep a cell, and the queue checks the others. `merge_group`, `push`, `schedule` and `workflow_dispatch` runs always use the full matrix.
+
+Preflight reads the rules of the pull request's base branch and reduces the matrix only if all of these hold; otherwise the full matrix runs, and a notice says why:
+
+- a merge queue rule is active,
+- a required check ends in `/ All CI checks`,
+- no required check names a PHP cell, such as `ci / PHPStan (8.4, ^14.3)`. A cell that does not run never reports, so the pull request would stay blocked.
+
+Required checks of a classic branch protection are not part of these rules, so preflight cannot see a PHP cell named there.
+
+> [!WARNING]
+> **A caller that narrows `php-versions` or `typo3-versions` on `merge_group` must keep `pull-request-matrix: full`.**
+> The reduction relies on the queue to run every cell. With a narrowed queue, the cells left out of the pull request run nowhere before the merge, and preflight cannot detect it from a pull request run.
+
+Fewer cells upload fewer coverage reports. Before switching to `bounds`, check `after_n_builds` and the project threshold in `codecov.yml`, and in compact mode whether a version in `functional-coverage-php-versions` still has a cell on the pull request.
 
 ### Compact CI
 
-`compact-jobs: true` reduces runner appointments while retaining the full PHP/TYPO3 matrix. Each cell runs unit and functional suites as separate processes with distinct coverage and JUnit reports. Functional tests still execute after a unit failure when dependencies installed successfully; the final cell verdict fails on either outcome. One retained cell per PHP also runs that PHP's syntax check. The first PHP's carrier checks `ext_emconf.php` and `.gitattributes` as before. Matrix exclusions select carriers from the remaining cells; removing every cell for one PHP is rejected.
+`compact-jobs: true` reduces runner appointments while retaining the full PHP/TYPO3 matrix. Each cell runs unit and functional suites as separate processes with distinct coverage and JUnit reports. Functional tests still execute after a unit failure when dependencies installed successfully; the final cell verdict fails on either outcome. One retained cell per PHP also runs that PHP's syntax check; a PHP version without a cell in a [reduced pull request matrix](#pull-request-matrix) gets that check in the merge queue. The first PHP's carrier checks `ext_emconf.php` and `.gitattributes` as before. Matrix exclusions select carriers from the remaining cells; removing every cell for one PHP is rejected.
 
 The first version supports unit and functional suites enabled with `functional-test-db: sqlite`. CGL and Rector must use the same effective PHP version. Their commands, repository checks and documentation detection share one quality job, with independent outcomes and an explicit final verdict. Custom quality commands must be compatible read-only checks; they now share a checkout. PHPStan retains its separate matrix and PHPUnit resolution, including the unpinned pass. Other optional jobs keep their existing inputs.
 

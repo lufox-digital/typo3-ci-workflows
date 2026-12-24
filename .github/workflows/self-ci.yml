@@ -79,6 +79,10 @@ jobs:
         run: ./actionlint -color
       - name: Test runner pin preflight
         run: python3 scripts/test-runner-pin-preflight.py
+      - name: Test the pull request matrix
+        # Runs ci.yml's planner steps against a stand-in gh and expands the
+        # jobs' own matrices from the result.
+        run: python3 Build/Scripts/check-pull-request-matrix.py .github/workflows/ci.yml
 
   lint-php:
     name: Lint PHP
