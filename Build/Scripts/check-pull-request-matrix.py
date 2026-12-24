@@ -25,6 +25,8 @@ BOTH_ENDS = [("8.2", "^13.4"), ("8.5", "^14.3")]
 ROWS = [{"php": "8.4", "typo3": "^14.3", "db": "mysql", "image": "mysql:8"},
         {"php": "8.4", "typo3": "^14.3", "db": "mariadb", "image": "mariadb:11"},
         {"php": "8.4", "typo3": "^14.3", "db": "postgres", "image": "postgres:16"}]
+# What the notice says when nothing is left out.
+KEPT_FULL = "full matrix"
 GH = r"""gh() {
   printf '%s\n' "$*" >> "$CALLS"
   local answer=$RULES
@@ -159,7 +161,7 @@ def main() -> int:
         "required compact cell with a patch version": [*GOOD_RULES, required("ci / Tests (PHP 8.4.1, TYPO3 ^14.3)")],
         "a full page of rules": GOOD_RULES + [{"type": "deletion"}] * 98,
     }.items():
-        assert "full matrix" in check(label, every, rules=rules, **bounds).log, label
+        assert KEPT_FULL in check(label, every, rules=rules, **bounds).log, label
 
     # The rules endpoint does not list what classic branch protection requires.
     for label, branch in {
@@ -171,7 +173,7 @@ def main() -> int:
         "required PHPStan cell": classic("ci / PHPStan (8.4, ^14.3)"),
         "required compact cell": classic("security / Composer Audit", "ci / Tests (PHP 8.4, TYPO3 ^14.3)"),
     }.items():
-        assert "full matrix" in check(f"classic protection: {label}", every, branch=branch, **bounds).log, label
+        assert KEPT_FULL in check(f"classic protection: {label}", every, branch=branch, **bounds).log, label
 
     three = {"typo3_versions": '["^14.3","^12.4","^13.4"]', **bounds}
     check("a TYPO3 major in between keeps its highest cell",
@@ -183,7 +185,7 @@ def main() -> int:
     check("excluded corners", [("8.3", "^13.4"), ("8.4", "^14.3")],
           matrix_exclude='[{"php":"8.2"},{"php":"8.5","typo3":"^14.3"}]', **bounds)
     plan = check("two cells", [("8.2", "^13.4"), ("8.2", "^14.3")], php_versions='["8.2"]', **bounds)
-    assert plan.outputs["bounds-exclude"] == "" and "full matrix" in plan.log, "two cells are the full matrix"
+    assert plan.outputs["bounds-exclude"] == "" and KEPT_FULL in plan.log, "two cells are the full matrix"
     check("a version without a number", [(php, typo3) for php in PHP for typo3 in ("^13.4", "dev-main")],
           typo3_versions='["^13.4","dev-main"]', **bounds)
 
