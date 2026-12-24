@@ -213,7 +213,7 @@ jobs:
 | `php-versions` | string | `'["8.5"]'` | JSON array of PHP versions |
 | `typo3-versions` | string | `'["^13.4"]'` | JSON array of TYPO3 versions |
 | `matrix-exclude` | string | `'[]'` | JSON array of `{php, typo3}` combinations to exclude |
-| `pull-request-matrix` | string | `full` | `full` or `bounds`. With `bounds`, a pull request into a branch with a merge queue runs only the ends of the PHP/TYPO3 matrix; the queue runs all of it. Any other value fails preflight. See [Pull request matrix](#pull-request-matrix). |
+| `pull-request-matrix` | string | `bounds` | `bounds` or `full`. With `bounds`, a pull request into a branch with a merge queue runs only the ends of the PHP/TYPO3 matrix; the queue runs all of it. Any other value fails preflight. See [Pull request matrix](#pull-request-matrix). |
 | `rector-php-version` | string | `''` | PHP version for the Rector job; empty falls back to `php-versions[0]`. Set it when `php-versions` varies by event — see below |
 | `cgl-php-version` | string | `''` | PHP version for the Code Style job; empty falls back to `php-versions[0]`. Set it when the code style toolchain needs a newer PHP than the repo's support floor (the dev meta-package requires `php ^8.2`) |
 | `typo3-packages` | string | `'["typo3/cms-core"]'` | JSON array of TYPO3 packages to require, per `typo3-versions` line, with `composer require --no-update` before `composer install`. A committed `composer.lock` is installed as it is wherever it can serve the cell. Where it cannot — install exits 4 because the locked TYPO3 lies outside the cell's line, or exits 2 with `php` as the only failing requirement of `composer check-platform-reqs --lock` because the lock was built on a newer PHP — the cell runs a full `composer update --with-all-dependencies` instead and says so in a notice. Only a lock in sync with the committed `composer.json` (same `content-hash`) is re-resolved: a stale lock is not re-resolved and fails the cell with an error, while a stale lock the cell can install still installs with Composer's warning, as before. No fallback runs when `config.platform.php` is set (in `composer.json` or the global Composer config), since the update would resolve for that PHP rather than the cell's. A missing or failing `ext-*`, and any other install failure, fails the cell. |
@@ -273,11 +273,11 @@ Commands are auto-detected from composer scripts (in order):
 - **Functional tests:** `ci:test:php:functional` (+ `--no-coverage`/`--coverage-clover`), `ci:tests:functional`, `check:tests:functional`, `test:functional`
 - **Acceptance tests:** `ci:test:php:acceptance` (+ `--no-coverage`/`--coverage-clover`)
 
-CGL and Rector run on a single PHP version — `php-versions[0]`, or `cgl-php-version` / `rector-php-version` when the respective input is set. PHPStan and tests run on the full matrix, unless `pull-request-matrix: bounds` reduces it for a pull request.
+CGL and Rector run on a single PHP version — `php-versions[0]`, or `cgl-php-version` / `rector-php-version` when the respective input is set. PHPStan and tests run on the full matrix, except on a pull request into a branch with a merge queue, which runs a [reduced one](#pull-request-matrix).
 
 ### Pull request matrix
 
-A merge queue runs the full matrix on the tree that lands on the default branch. With `pull-request-matrix: bounds`, the pull request run before it covers only these cells of `php-versions` × `typo3-versions` minus `matrix-exclude`:
+A merge queue runs the full matrix on the tree that lands on the default branch. With `pull-request-matrix: bounds`, the default, the pull request run before it covers only these cells of `php-versions` × `typo3-versions` minus `matrix-exclude`:
 
 - the lowest cell: the lowest PHP version on the lowest TYPO3 version,
 - the highest cell: the highest PHP version on the highest TYPO3 version,
@@ -290,15 +290,13 @@ Preflight reads the rules of the pull request's base branch and reduces the matr
 
 - a merge queue rule is active,
 - a required check ends in `/ All CI checks`,
-- no required check names a PHP cell, such as `ci / PHPStan (8.4, ^14.3)`. A cell that does not run never reports, so the pull request would stay blocked.
-
-Required checks of a classic branch protection are not part of these rules, so preflight cannot see a PHP cell named there.
+- no required check names a PHP cell, such as `ci / PHPStan (8.4, ^14.3)`, neither in the rules nor in a classic branch protection. A cell that does not run never reports, so the pull request would stay blocked.
 
 > [!WARNING]
 > **A caller that narrows `php-versions` or `typo3-versions` on `merge_group` must keep `pull-request-matrix: full`.**
 > The reduction relies on the queue to run every cell. With a narrowed queue, the cells left out of the pull request run nowhere before the merge, and preflight cannot detect it from a pull request run.
 
-Fewer cells upload fewer coverage reports. Before switching to `bounds`, check `after_n_builds` and the project threshold in `codecov.yml`, and in compact mode whether a version in `functional-coverage-php-versions` still has a cell on the pull request.
+Fewer cells upload fewer coverage reports. Set `full` where `codecov.yml` waits for more uploads (`after_n_builds`) than the reduced run sends or the project threshold does not cover the difference. Also check in compact mode whether a version in `functional-coverage-php-versions` still has a cell on the pull request.
 
 ### Compact CI
 

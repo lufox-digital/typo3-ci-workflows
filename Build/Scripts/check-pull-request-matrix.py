@@ -25,10 +25,14 @@ BOTH_ENDS = [("8.2", "^13.4"), ("8.5", "^14.3")]
 ROWS = [{"php": "8.4", "typo3": "^14.3", "db": "mysql", "image": "mysql:8"},
         {"php": "8.4", "typo3": "^14.3", "db": "mariadb", "image": "mariadb:11"},
         {"php": "8.4", "typo3": "^14.3", "db": "postgres", "image": "postgres:16"}]
+# What the notice says when nothing is left out.
+KEPT_FULL = "full matrix"
 GH = r"""gh() {
   printf '%s\n' "$*" >> "$CALLS"
-  [[ "$RULES" != unreadable ]] || return 1
-  printf '%s' "$RULES"
+  local answer=$RULES
+  [[ "$2" != */branches/* || "$2" == */rules/branches/* ]] || answer=$BRANCH
+  [[ "$answer" != unreadable ]] || return 1
+  printf '%s' "$answer"
 }
 """
 
@@ -36,6 +40,13 @@ GH = r"""gh() {
 def required(*contexts: str) -> dict:
     return {"type": "required_status_checks",
             "parameters": {"required_status_checks": [{"context": name} for name in contexts]}}
+
+
+def classic(*contexts: str) -> dict:
+    return {"name": "main", "protected": True, "protection": {
+        "enabled": bool(contexts), "required_status_checks": {
+            "enforcement_level": "everyone" if contexts else "off", "contexts": list(contexts),
+            "checks": [{"context": name, "app_id": 15368} for name in contexts]}}}
 
 
 GOOD_RULES = [QUEUE, required("ci / All CI checks", "e2e / E2E (TYPO3 ^13.4.21, fsc)")]
@@ -48,7 +59,8 @@ def text(value) -> str:
 class Plan:
     """Run the planner steps for one caller and keep the preflight outputs."""
 
-    def __init__(self, workflow: dict, rules=GOOD_RULES, event="pull_request", base="main", pin=None, **inputs):
+    def __init__(self, workflow: dict, rules=GOOD_RULES, branch=classic(), event="pull_request", base="main", pin=None,
+                 **inputs):
         defaults = {name: item.get("default", "") for name, item in workflow["on"]["workflow_call"]["inputs"].items()}
         given = {name.replace("_", "-"): value for name, value in inputs.items()}
         assert given.keys() <= defaults.keys(), given
@@ -70,7 +82,8 @@ class Plan:
                 output.touch()
                 env = {name: text(evaluate(value, self.context)) for name, value in step["env"].items()}
                 env.update(PATH=os.environ["PATH"], GITHUB_OUTPUT=str(output), CALLS=str(calls),
-                           RULES=rules if isinstance(rules, str) else json.dumps(rules))
+                           RULES=rules if isinstance(rules, str) else json.dumps(rules),
+                           BRANCH=branch if isinstance(branch, str) else json.dumps(branch))
                 result = subprocess.run(["bash", "-eo", "pipefail", "-c", GH + step["run"]], env=env,
                                         text=True, capture_output=True, timeout=30)
                 self.status, self.log = result.returncode, self.log + result.stdout + result.stderr
@@ -111,18 +124,24 @@ def main() -> int:
 
     every = [(php, typo3) for php in PHP for typo3 in TYPO3]
     bounds = {"pull_request_matrix": "bounds"}
+    full = {"pull_request_matrix": "full"}
 
-    # The default asks the API nothing and leaves every matrix alone.
-    plan = check("default", every)
-    assert plan.calls == [] and "bounds" not in plan.context["steps"], "the default must not run the reduction"
+    check("default", BOTH_ENDS)
+    # full asks the API nothing and leaves every matrix alone.
+    plan = check("full", every, **full)
+    assert plan.calls == [] and "bounds" not in plan.context["steps"], "full must not run the reduction"
     assert plan.outputs["server-matrix"] == json.dumps(
-        {"php": PHP, "typo3": TYPO3, "exclude": []}, separators=(",", ":")), "default server matrix changed"
+        {"php": PHP, "typo3": TYPO3, "exclude": []}, separators=(",", ":")), "full server matrix changed"
 
     plan = check("bounds", BOTH_ENDS, **bounds)
-    assert plan.calls == ["api repos/owner/repo/rules/branches/main?per_page=100"], plan.calls
+    assert plan.calls == ["api repos/owner/repo/rules/branches/main?per_page=100",
+                          "api repos/owner/repo/branches/main"], plan.calls
     assert "PHP 8.2/TYPO3 ^13.4, PHP 8.5/TYPO3 ^14.3" in plan.log, plan.log
     plan = check("base branch with a slash", BOTH_ENDS, base="release/1.x", **bounds)
-    assert plan.calls == ["api repos/owner/repo/rules/branches/release%2F1.x?per_page=100"], plan.calls
+    assert plan.calls == ["api repos/owner/repo/rules/branches/release%2F1.x?per_page=100",
+                          "api repos/owner/repo/branches/release%2F1.x"], plan.calls
+    check("classic protection without a PHP cell", BOTH_ENDS,
+          branch=classic("security / Composer Audit", "e2e / E2E (TYPO3 ^13.4.21, fsc)"), **bounds)
 
     for event in ("merge_group", "push", "schedule", "workflow_dispatch"):
         assert check(f"bounds on {event}", every, event=event, **bounds).calls == [], event
@@ -142,7 +161,19 @@ def main() -> int:
         "required compact cell with a patch version": [*GOOD_RULES, required("ci / Tests (PHP 8.4.1, TYPO3 ^14.3)")],
         "a full page of rules": GOOD_RULES + [{"type": "deletion"}] * 98,
     }.items():
-        assert "full matrix" in check(label, every, rules=rules, **bounds).log, label
+        assert KEPT_FULL in check(label, every, rules=rules, **bounds).log, label
+
+    # The rules endpoint does not list what classic branch protection requires.
+    for label, branch in {
+        "API error": "unreadable",
+        "no JSON": "<html>",
+        "empty answer": "",
+        "error object": {"message": "Not Found"},
+        "no protection in the answer": {"name": "main", "protected": True},
+        "required PHPStan cell": classic("ci / PHPStan (8.4, ^14.3)"),
+        "required compact cell": classic("security / Composer Audit", "ci / Tests (PHP 8.4, TYPO3 ^14.3)"),
+    }.items():
+        assert KEPT_FULL in check(f"classic protection: {label}", every, branch=branch, **bounds).log, label
 
     three = {"typo3_versions": '["^14.3","^12.4","^13.4"]', **bounds}
     check("a TYPO3 major in between keeps its highest cell",
@@ -154,14 +185,14 @@ def main() -> int:
     check("excluded corners", [("8.3", "^13.4"), ("8.4", "^14.3")],
           matrix_exclude='[{"php":"8.2"},{"php":"8.5","typo3":"^14.3"}]', **bounds)
     plan = check("two cells", [("8.2", "^13.4"), ("8.2", "^14.3")], php_versions='["8.2"]', **bounds)
-    assert plan.outputs["bounds-exclude"] == "" and "full matrix" in plan.log, "two cells are the full matrix"
+    assert plan.outputs["bounds-exclude"] == "" and KEPT_FULL in plan.log, "two cells are the full matrix"
     check("a version without a number", [(php, typo3) for php in PHP for typo3 in ("^13.4", "dev-main")],
           typo3_versions='["^13.4","dev-main"]', **bounds)
 
     # The harden-runner pin reduction applies where bounds does not.
     pin = {"pin-versions": '["8.2","8.4"]'}
     pinned = [(php, typo3) for php in ("8.2", "8.4") for typo3 in TYPO3]
-    check("pin reduction by default", pinned, jobs=("unit-tests",), pin=pin)
+    check("pin reduction of the full matrix", pinned, jobs=("unit-tests",), pin=pin, **full)
     check("bounds before the pin reduction", BOTH_ENDS, jobs=("unit-tests",), pin=pin, **bounds)
 
     # Explicit database rows are other engines, not neighbouring versions.
@@ -171,7 +202,7 @@ def main() -> int:
     assert plan.cells("functional-tests-sqlite") == BOTH_ENDS, "the SQLite primary beside database rows"
 
     compact = {"compact_jobs": True, "jobs": ("compact-tests",)}
-    check("compact default", every, **compact)
+    check("compact full", every, **compact, **full)
     plan = check("compact bounds", BOTH_ENDS, **compact, **bounds)
     assert plan.cells("phpstan") == BOTH_ENDS, "PHPStan in compact mode"
     ordered = {"typo3_versions": '["^12.4","^13.4","^14.3"]'}
@@ -187,7 +218,7 @@ def main() -> int:
     for label, reduced, inputs in (("two TYPO3 versions", plan, {}),
                                    ("three TYPO3 versions", three_plan, ordered),
                                    ("another primary PHP", primary_plan, primary)):
-        before = json.loads(Plan(workflow, compact_jobs=True, **inputs).outputs["compact-matrix"])
+        before = json.loads(Plan(workflow, compact_jobs=True, **full, **inputs).outputs["compact-matrix"])
         after = json.loads(reduced.outputs["compact-matrix"])
         linted = [cell["php"] for cell in after if cell["lint"]]
         assert sorted(linted) == sorted({cell["php"] for cell in after}), \
