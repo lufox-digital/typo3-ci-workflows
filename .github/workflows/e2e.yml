@@ -213,6 +213,9 @@ jobs:
     # via `./` syntax, and pinning a self-reference to a SHA creates a
     # chicken-and-egg between workflow change and SHA bump.
     name: Preflight (event gate)
+    # Only a push and skip-paths leave something to decide. The job stays and
+    # reports as skipped otherwise, because rulesets require this name.
+    if: ${{ github.event_name == 'push' || inputs.skip-paths != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     outputs:
@@ -333,7 +336,7 @@ jobs:
 
   e2e:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    if: ${{ !cancelled() && (needs.preflight.result == 'skipped' || needs.preflight.outputs.run == 'true') }}
     # Surface the matrix entry in the job name so multi-variant runs are
     # distinguishable in CI logs. Falls back to a plain "E2E" label when
     # neither matrix axis is in use.

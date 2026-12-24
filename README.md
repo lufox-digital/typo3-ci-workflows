@@ -153,6 +153,12 @@ gh api repos/lufox-digital/REPO/hooks --method POST \
 | [`greetings.yml`](#greetings) | Greet first-time contributors | issue, PR |
 | [`docs.yml`](#documentation) | Render and verify TYPO3 documentation | push, PR |
 
+### Runs after a merge queue
+
+A merge queue pushes a tree to the default branch that its `merge_group` run has already tested. On that push (actor `github-merge-queue[bot]`) the jobs of `license-check.yml` and `fuzz.yml` and the Composer audit of `security.yml` are skipped, without starting a runner. Opengrep runs on every push. `ci.yml` and `e2e.yml` look up the `merge_group` run of the same commit in their preflight and skip the push only if it succeeded. Pushes by anyone else, and repositories without a merge queue, run everything.
+
+In a repository with a merge queue, a caller of these workflows needs `merge_group:` among its triggers; otherwise the skipped jobs do not run for the merged tree at all. A push run in which every job is skipped ends as `skipped`, which the [release gate](#release-gate) does not accept as success.
+
 ### CI image mirror
 
 [`ci-mirror.yml`](.github/workflows/ci-mirror.yml) is not a reusable workflow. It runs in this repository every Monday and on `workflow_dispatch`, and copies the database images the shared workflows and `runTests.sh` use to `ghcr.io/lufox-digital/ci-mirror/<name>:<tag>`, for `linux/amd64` and `linux/arm64`. The source is ECR Public (`public.ecr.aws/docker/library/`), with Docker Hub as fallback per image; both are pulled anonymously. After each copy the job compares both platform manifest digests with the source and fails on a difference.
@@ -622,7 +628,7 @@ The server runs with OPcache but without the OPcache JIT (`-d opcache.jit=disabl
 
 Composer dependency audit and [Opengrep](https://github.com/opengrep/opengrep) SAST (the fully-OSS LGPL-2.1 fork of Semgrep). Both jobs run by default.
 
-Opengrep **blocks CI on findings of severity WARNING and ERROR** (`--severity WARNING --severity ERROR`) and also uploads SARIF to the repo's **Security** tab. `--severity` selects exactly the level it names and can be repeated, so every level that should report and gate is listed; findings of an unlisted level are neither reported nor uploaded. A `merge_group` run scans and gates but does not upload, because GitHub deletes the queue ref when the queue merges and the upload then fails with `ref ... not found`; Opengrep therefore runs on every `push`, unless `skip-opengrep` is `true`, even when the preflight skips the other jobs, so the default branch's Security tab gets the result of each merge. Override `opengrep-config` to tune behavior:
+Opengrep **blocks CI on findings of severity WARNING and ERROR** (`--severity WARNING --severity ERROR`) and also uploads SARIF to the repo's **Security** tab. `--severity` selects exactly the level it names and can be repeated, so every level that should report and gate is listed; findings of an unlisted level are neither reported nor uploaded. A `merge_group` run scans and gates but does not upload, because GitHub deletes the queue ref when the queue merges and the upload then fails with `ref ... not found`; Opengrep therefore runs on every `push`, unless `skip-opengrep` is `true`, also on the merge queue's push that [the Composer audit skips](#runs-after-a-merge-queue), so the default branch's Security tab gets the result of each merge. Override `opengrep-config` to tune behavior:
 
 - **Report-only (all findings, CI never fails):** `--config auto` — drop both `--error` and `--severity` so every finding reaches the Security tab without gating merges.
 - **Block only on critical (RCE/SQLi/XXE):** `--config auto --error --severity ERROR`.
@@ -1280,7 +1286,7 @@ jobs:
 | `php-extensions` | string | `intl, mbstring, xml` | PHP extensions to install |
 | `fuzz-testsuite` | string | `Fuzz` | PHPUnit testsuite name for fuzz tests |
 | `phpunit-config` | string | `Build/phpunit.xml` | Path to PHPUnit config |
-| `run-fuzz-tests` | boolean | `false` | Run fuzz tests |
+| `run-fuzz-tests` | boolean | `false` | Run the fuzz tests even if the config declares no suite named `fuzz-testsuite` or starting with `fuzz`. With such a suite they always run; without one the job `Fuzz Tests` ends green after the detection. |
 | `run-mutation-tests` | boolean | `false` | Run mutation tests with Infection |
 | `mutation-min-msi` | number | `50` | Minimum Mutation Score Indicator |
 | `mutation-min-covered-msi` | number | `60` | Minimum Covered MSI |
