@@ -111,12 +111,14 @@ def main() -> int:
 
     every = [(php, typo3) for php in PHP for typo3 in TYPO3]
     bounds = {"pull_request_matrix": "bounds"}
+    full = {"pull_request_matrix": "full"}
 
-    # The default asks the API nothing and leaves every matrix alone.
-    plan = check("default", every)
-    assert plan.calls == [] and "bounds" not in plan.context["steps"], "the default must not run the reduction"
+    check("default", BOTH_ENDS)
+    # full asks the API nothing and leaves every matrix alone.
+    plan = check("full", every, **full)
+    assert plan.calls == [] and "bounds" not in plan.context["steps"], "full must not run the reduction"
     assert plan.outputs["server-matrix"] == json.dumps(
-        {"php": PHP, "typo3": TYPO3, "exclude": []}, separators=(",", ":")), "default server matrix changed"
+        {"php": PHP, "typo3": TYPO3, "exclude": []}, separators=(",", ":")), "full server matrix changed"
 
     plan = check("bounds", BOTH_ENDS, **bounds)
     assert plan.calls == ["api repos/owner/repo/rules/branches/main?per_page=100"], plan.calls
@@ -161,7 +163,7 @@ def main() -> int:
     # The harden-runner pin reduction applies where bounds does not.
     pin = {"pin-versions": '["8.2","8.4"]'}
     pinned = [(php, typo3) for php in ("8.2", "8.4") for typo3 in TYPO3]
-    check("pin reduction by default", pinned, jobs=("unit-tests",), pin=pin)
+    check("pin reduction of the full matrix", pinned, jobs=("unit-tests",), pin=pin, **full)
     check("bounds before the pin reduction", BOTH_ENDS, jobs=("unit-tests",), pin=pin, **bounds)
 
     # Explicit database rows are other engines, not neighbouring versions.
@@ -171,7 +173,7 @@ def main() -> int:
     assert plan.cells("functional-tests-sqlite") == BOTH_ENDS, "the SQLite primary beside database rows"
 
     compact = {"compact_jobs": True, "jobs": ("compact-tests",)}
-    check("compact default", every, **compact)
+    check("compact full", every, **compact, **full)
     plan = check("compact bounds", BOTH_ENDS, **compact, **bounds)
     assert plan.cells("phpstan") == BOTH_ENDS, "PHPStan in compact mode"
     ordered = {"typo3_versions": '["^12.4","^13.4","^14.3"]'}
@@ -187,7 +189,7 @@ def main() -> int:
     for label, reduced, inputs in (("two TYPO3 versions", plan, {}),
                                    ("three TYPO3 versions", three_plan, ordered),
                                    ("another primary PHP", primary_plan, primary)):
-        before = json.loads(Plan(workflow, compact_jobs=True, **inputs).outputs["compact-matrix"])
+        before = json.loads(Plan(workflow, compact_jobs=True, **full, **inputs).outputs["compact-matrix"])
         after = json.loads(reduced.outputs["compact-matrix"])
         linted = [cell["php"] for cell in after if cell["lint"]]
         assert sorted(linted) == sorted({cell["php"] for cell in after}), \

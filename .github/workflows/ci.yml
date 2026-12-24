@@ -18,7 +18,7 @@ on:
         default: '[]'
       pull-request-matrix:
         description: >-
-          "full" (default) or "bounds". With "bounds" a pull request runs only
+          "bounds" (default) or "full". With "bounds" a pull request runs only
           the lowest and the highest PHP/TYPO3 cell plus the highest cell of
           each TYPO3 major between them, in PHPStan and in the unit,
           functional, acceptance and compact tests; compact mode also keeps
@@ -31,7 +31,7 @@ on:
           php-versions or typo3-versions on merge_group must stay on "full":
           the cells left out here would run nowhere before the merge.
         type: string
-        default: full
+        default: bounds
       rector-php-version:
         description: >-
           PHP version the Rector job runs on. Empty falls back to the first
