@@ -106,84 +106,22 @@ env:
     }
 
 jobs:
-  preflight:
-    # Skip post-merge `push` runs whose SHA was already validated by a
-    # successful `merge_group` run on the SAME workflow. The logic is
-    # inlined (rather than a composite action) because cross-repo
-    # reusable workflows cannot reference a same-repo composite action
-    # via `./` syntax, and pinning a self-reference to a SHA creates a
-    # chicken-and-egg between workflow change and SHA bump.
-    name: Preflight (event gate)
+  fuzz-tests:
+    name: Fuzz Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 1
-    outputs:
-      run: ${{ steps.gate.outputs.run }}
-      has-fuzz: ${{ steps.detect.outputs.has-fuzz }}
-      fuzz-suite: ${{ steps.detect.outputs.fuzz-suite }}
+    timeout-minutes: 30
+    # The merge queue's push to the default branch carries the tree that the
+    # merge_group run has tested, so it is not tested again. Every other push
+    # runs. A caller needs merge_group among its triggers for this. The actor
+    # check grants nothing: a wrong match would only skip this job on a push.
+    if: ${{ !(github.event_name == 'push' && github.actor == 'github-merge-queue[bot]') }} # zizmor: ignore[bot-conditions]
+    permissions:
+      contents: read
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-
-      - id: gate
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          SHA: ${{ github.sha }}
-          REF_NAME: ${{ github.ref_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-        run: |
-          set -euo pipefail
-
-          # Non-push events: never the duplicate case — always run.
-          if [ "$EVENT" != "push" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::preflight: event=$EVENT — running."
-            exit 0
-          fi
-
-          # Push to a non-default branch: merge_group lands on the default
-          # branch only, so a same-SHA push elsewhere is a separate context
-          # that should still run CI.
-          if [ "$REF_NAME" != "$DEFAULT_BRANCH" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::preflight: push to non-default branch ($REF_NAME) — running."
-            exit 0
-          fi
-
-          # Derive the calling workflow file name from github.workflow_ref
-          # (format: <owner>/<repo>/<path>@<ref>).
-          WORKFLOW_FILE="${WORKFLOW_REF%@*}"
-          WORKFLOW_FILE="${WORKFLOW_FILE##*/}"
-          if [ -z "$WORKFLOW_FILE" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::preflight: could not derive workflow file from \$WORKFLOW_REF — running (fail open)."
-            exit 0
-          fi
-
-          # Scope the lookup to *this* workflow file only — another workflow
-          # succeeding on merge_group for the same SHA does not prove THIS
-          # workflow already ran. Failure to query (missing actions:read,
-          # transient error) → fail open ("run=true").
-          list_url="repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?head_sha=${SHA}&event=merge_group&per_page=100"
-          runs_json=$(gh api "$list_url" 2>/dev/null || echo '{"workflow_runs":[]}')
-
-          matched=$(echo "$runs_json" \
-            | jq '[.workflow_runs[] | select(.conclusion == "success")] | length' 2>/dev/null \
-            || echo 0)
-          [[ "$matched" =~ ^[0-9]+$ ]] || matched=0
-
-          if [ "$matched" -gt 0 ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::preflight: skipping push run — workflow $WORKFLOW_FILE has $matched merge_group run(s) on SHA $SHA already validating this tree."
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::preflight: running — no qualifying merge_group run for workflow $WORKFLOW_FILE on SHA $SHA."
-          fi
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -192,10 +130,10 @@ jobs:
 
       - name: Detect a fuzz testsuite
         id: detect
-        # A repository that HAS fuzz tests but never passed run-fuzz-tests sees
-        # `fuzz / Fuzz Tests: skipped`, which reads as "nothing to run" and is
-        # not. Four of the five extensions with a Tests/Fuzz directory were in
-        # exactly that state (#197). So the suite decides, not the caller.
+        # The suite decides, not the caller: a repository that has fuzz tests
+        # and never passed run-fuzz-tests would otherwise not run them and
+        # would not notice (#197). Without a suite the steps below are skipped
+        # and the job ends green, so the check reports in either case.
         env:
           PHPUNIT_CONFIG: ${{ inputs.phpunit-config }}
           FUZZ_SUITE: ${{ inputs.fuzz-testsuite }}
@@ -203,7 +141,7 @@ jobs:
           set -euo pipefail
           if [ ! -f "$PHPUNIT_CONFIG" ]; then
             echo "has-fuzz=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::preflight: $PHPUNIT_CONFIG not found — no fuzz suite detected."
+            echo "::notice::$PHPUNIT_CONFIG not found — no fuzz suite detected."
             exit 0
           fi
           # The configured name first, then any suite whose name starts with
@@ -229,32 +167,14 @@ jobs:
           if [ -n "$found" ]; then
             echo "has-fuzz=true" >> "$GITHUB_OUTPUT"
             echo "fuzz-suite=$found" >> "$GITHUB_OUTPUT"
-            echo "::notice::preflight: fuzz testsuite \"$found\" found in $PHPUNIT_CONFIG — running it."
+            echo "::notice::fuzz testsuite \"$found\" found in $PHPUNIT_CONFIG — running it."
           else
             echo "has-fuzz=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::preflight: no fuzz testsuite in $PHPUNIT_CONFIG — skipping."
+            echo "::notice::no fuzz testsuite in $PHPUNIT_CONFIG — skipping."
           fi
 
-  fuzz-tests:
-    needs: preflight
-    name: Fuzz Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    if: (inputs.run-fuzz-tests || needs.preflight.outputs.has-fuzz == 'true') && needs.preflight.outputs.run == 'true'
-    permissions:
-      contents: read
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: audit
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Setup PHP
+        if: inputs.run-fuzz-tests || steps.detect.outputs.has-fuzz == 'true'
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ inputs.php-version }}
@@ -262,10 +182,12 @@ jobs:
           tools: composer:v2
 
       - name: Get Composer cache directory
+        if: inputs.run-fuzz-tests || steps.detect.outputs.has-fuzz == 'true'
         id: composer-cache
         run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Composer dependencies
+        if: inputs.run-fuzz-tests || steps.detect.outputs.has-fuzz == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.composer-cache.outputs.dir }}
@@ -273,6 +195,7 @@ jobs:
           restore-keys: ${{ runner.os }}-composer-fuzz-
 
       - name: Install dependencies
+        if: inputs.run-fuzz-tests || steps.detect.outputs.has-fuzz == 'true'
         run: |
           # ci.yml disables this for every job it runs (same reasoning
           # applies here): a maintenance branch pinned to an EOL TYPO3
@@ -287,9 +210,10 @@ jobs:
           composer_retry install --no-progress --prefer-dist
 
       - name: Run Fuzz Tests
+        if: inputs.run-fuzz-tests || steps.detect.outputs.has-fuzz == 'true'
         env:
           PHPUNIT_CONFIG: ${{ inputs.phpunit-config }}
-          FUZZ_SUITE: ${{ needs.preflight.outputs.fuzz-suite || inputs.fuzz-testsuite }}
+          FUZZ_SUITE: ${{ steps.detect.outputs.fuzz-suite || inputs.fuzz-testsuite }}
         # Resolve the binary through Composer's own bin-dir setting instead
         # of a hard-coded `.Build/bin`: the fleet spells that directory
         # `.Build`, `.build` and `vendor`, and every other job in this
@@ -298,11 +222,10 @@ jobs:
           "$(composer config --no-plugins bin-dir)/phpunit" -c "$PHPUNIT_CONFIG" --testsuite "$FUZZ_SUITE" --no-coverage --colors=never
 
   mutation-testing:
-    needs: preflight
     name: Mutation Testing (Infection)
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.mutation-timeout-minutes }}
-    if: inputs.run-mutation-tests && needs.preflight.outputs.run == 'true'
+    if: ${{ inputs.run-mutation-tests && !(github.event_name == 'push' && github.actor == 'github-merge-queue[bot]') }} # zizmor: ignore[bot-conditions]
     permissions:
       contents: read
     steps:

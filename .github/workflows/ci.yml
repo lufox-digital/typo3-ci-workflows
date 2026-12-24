@@ -16,6 +16,22 @@ on:
         description: JSON array of {php, typo3} combinations to exclude
         type: string
         default: '[]'
+      pull-request-matrix:
+        description: >-
+          "full" (default) or "bounds". With "bounds" a pull request runs only
+          the lowest and the highest PHP/TYPO3 cell plus the highest cell of
+          each TYPO3 major between them, in PHPStan and in the unit,
+          functional, acceptance and compact tests; compact mode also keeps
+          the cell that checks the packaging metadata and checks the PHP syntax
+          only on the PHP versions that keep a cell. The reduction applies
+          only where the rules of the base branch hold a merge queue, require
+          a context ending in "/ All CI checks" and name no PHP cell;
+          otherwise the full matrix runs. Rows of functional-db-matrix and
+          all other events are never reduced. A caller that narrows
+          php-versions or typo3-versions on merge_group must stay on "full":
+          the cells left out here would run nowhere before the merge.
+        type: string
+        default: full
       rector-php-version:
         description: >-
           PHP version the Rector job runs on. Empty falls back to the first
@@ -508,11 +524,12 @@ jobs:
     timeout-minutes: 1
     outputs:
       run: ${{ steps.gate.outputs.run }}
-      pin-versions: ${{ steps.gate.outputs.pin-versions }}
-      compact-matrix: ${{ steps.gate.outputs.pin-matrix || steps.compact.outputs.matrix }}
+      pin-versions: ${{ !steps.bounds.outputs.exclude && steps.gate.outputs.pin-versions || '' }}
+      bounds-exclude: ${{ steps.bounds.outputs.exclude }}
+      compact-matrix: ${{ steps.bounds.outputs.compact || steps.gate.outputs.pin-matrix || steps.compact.outputs.matrix }}
       tooling-php: ${{ steps.compact.outputs.tooling-php }}
       test-timeout: ${{ steps.compact.outputs.test-timeout }}
-      server-matrix: ${{ steps.server.outputs.matrix }}
+      server-matrix: ${{ steps.bounds.outputs.server || steps.server.outputs.matrix }}
       db-count: ${{ steps.server.outputs.count }}
     steps:
       - name: Harden Runner
@@ -620,6 +637,83 @@ jobs:
             exit 1
           fi
           jq -r '"matrix=\(.matrix|tojson)","count=\(.count)"' <<< "$plan" >> "$GITHUB_OUTPUT"
+      # The merge queue runs the full matrix on the tree that lands, so a pull
+      # request can do with the ends of it. Every doubt keeps the full matrix:
+      # unreadable rules, no queue (also a stacked pull request, whose base
+      # branch has none), no required aggregate, or a required context that
+      # names a PHP cell and would never report. The reduction is a longer
+      # exclude list, which leaves the matrix axes and the job names as they
+      # are.
+      - name: Reduce the pull request matrix
+        id: bounds
+        if: ${{ inputs.pull-request-matrix != 'full' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          MODE: ${{ inputs.pull-request-matrix }}
+          PHP_VERSIONS: ${{ inputs.php-versions }}
+          TYPO3_VERSIONS: ${{ inputs.typo3-versions }}
+          MATRIX_EXCLUDE: ${{ inputs.matrix-exclude }}
+          COMPACT_MATRIX: ${{ steps.compact.outputs.matrix }}
+          SERVER_MATRIX: ${{ steps.server.outputs.matrix }}
+          SERVER_ROWS: ${{ steps.server.outputs.count }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" != bounds ]]; then
+            echo "::error::pull-request-matrix must be 'full' or 'bounds', got '$MODE'."
+            exit 1
+          fi
+          [[ "$EVENT" == pull_request ]] || exit 0
+          full() {
+            echo "::notice::preflight: full matrix — $1."
+            exit 0
+          }
+
+          ref=$(jq -rn --arg ref "$BASE_REF" '$ref | @uri')
+          rules=$(gh api "repos/${REPO}/rules/branches/${ref}?per_page=100" 2>/dev/null) \
+            || full "the rules of $BASE_REF could not be read"
+          # A full page can hide a further rule.
+          jq -e '
+            [.[] | select(.type == "required_status_checks")
+              | .parameters.required_status_checks[].context] as $contexts
+            | length < 100
+              and any(.[]; .type == "merge_queue")
+              and any($contexts[]; endswith("/ All CI checks"))
+              and all($contexts[]; test("\\((PHP )?[0-9]+(\\.[0-9]+)+[,)]") | not)
+          ' <<< "$rules" > /dev/null 2>&1 \
+            || full "$BASE_REF has no merge queue, does not require All CI checks, or requires a PHP cell"
+
+          # Versions are compared as numbers, in any input order. A version
+          # without a leading number (dev-main) has no place in that order.
+          plan=$(jq -cen --argjson php "$PHP_VERSIONS" --argjson typo3 "$TYPO3_VERSIONS" \
+            --argjson exclude "$MATRIX_EXCLUDE" --argjson compact "${COMPACT_MATRIX:-null}" \
+            --argjson server "$SERVER_MATRIX" --argjson rows "$SERVER_ROWS" '
+              def version: [scan("[0-9]+") | tonumber];
+              if all(($php + $typo3)[]; test("^[~^>=v ]*[0-9]")) then . else error("unordered version") end
+              | [$typo3[] as $t | $php[] as $p | {php:$p,typo3:$t} as $cell
+                  | select(all($exclude[]; . as $e | any($e | to_entries[]; $cell[.key] != .value)))
+                  | $cell]
+              | sort_by([(.typo3 | version), (.php | version)]) as $cells
+              | ([$cells | first, last]
+                  + ($cells | group_by(.typo3 | version | first)[1:-1] | map(last))) as $keep
+              | ($cells - $keep) as $dropped
+              | if $dropped == [] then error("nothing to drop") else . end
+              | ($exclude + $dropped) as $exclude
+              | {
+                  kept: ($cells - $dropped | map("PHP \(.php)/TYPO3 \(.typo3)") | join(", ")),
+                  exclude: $exclude,
+                  # The first cell left of a PHP version checks its syntax.
+                  compact: ($compact | if . == null then null
+                    else map(select(.primary or ({php,typo3} as $cell | any($keep[]; . == $cell))))
+                      | group_by(.php) | map(to_entries[] | .value + {lint:(.key == 0)}) end),
+                  server: (if $rows == 0 then $server + {exclude:$exclude} else null end)
+                }' 2>/dev/null) || full "it has no cell to leave out, or its versions have no order"
+          jq -r 'to_entries[] | select(.key != "kept" and .value != null) | "\(.key)=\(.value | tojson)"' \
+            <<< "$plan" >> "$GITHUB_OUTPUT"
+          echo "::notice::preflight: reduced matrix — $(jq -r .kept <<< "$plan"). The merge queue runs all cells."
       - id: gate
         shell: bash
         env:
@@ -926,8 +1020,41 @@ jobs:
       matrix:
         php: ${{ fromJSON(inputs.php-versions) }}
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
-        exclude: ${{ fromJSON(inputs.matrix-exclude) }}
+        exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      # GitHub does not cancel the runs of a group that left the merge queue,
+      # and their jobs keep taking runners. Comes before harden-runner so that
+      # such a job ends at once. Fails only if the group is gone in two reads
+      # 10 seconds apart; an unclear answer lets the job run. e2e.yml carries
+      # the same step, and Build/Scripts/check-merge-group.py compares them.
+      - &merge-group-check
+        name: Stop if the merge queue dropped this group
+        if: ${{ github.event_name == 'merge_group' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          GROUP: ${{ github.ref_name }}
+          BASE: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            status=0
+            tip=$(gh api "repos/${REPO}/git/ref/heads/${GROUP}" --jq .object.sha 2>&1) || status=$?
+            if [[ "$status" != 0 && "$tip" == *"(HTTP 404)"* ]]; then
+              tip=deleted
+            elif [[ "$tip" == "$SHA" || ! "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+              exit 0
+            fi
+            # A merged group loses its branch as well; its commit is then part
+            # of the target branch.
+            position=$(gh api "repos/${REPO}/compare/${SHA}...${BASE#refs/heads/}?per_page=1" --jq .status 2>&1) || exit 0
+            [[ "$position" == behind || "$position" == diverged ]] || exit 0
+            [[ "$attempt" == 2 ]] || sleep 10
+          done
+          echo "::error::This merge group left the merge queue without being merged (queue branch: ${tip}), so its result is not needed. This job stops to free the runner; the pull request itself has no failure here."
+          exit 1
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -1459,8 +1586,9 @@ jobs:
       matrix:
         php: ${{ fromJSON(needs.preflight.outputs.pin-versions || inputs.php-versions) }}
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
-        exclude: ${{ fromJSON(inputs.matrix-exclude) }}
+        exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -1623,8 +1751,9 @@ jobs:
       matrix:
         php: ${{ fromJSON(inputs.php-versions) }}
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
-        exclude: ${{ fromJSON(inputs.matrix-exclude) }}
+        exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -1779,6 +1908,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -1939,8 +2069,9 @@ jobs:
       matrix:
         php: ${{ fromJSON(needs.preflight.outputs.pin-versions || inputs.php-versions) }}
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
-        exclude: ${{ fromJSON(inputs.matrix-exclude) }}
+        exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -2790,6 +2921,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.preflight.outputs.compact-matrix) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
