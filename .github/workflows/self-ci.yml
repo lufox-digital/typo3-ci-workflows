@@ -87,6 +87,10 @@ jobs:
         # The merge queue's push repeats a tested tree. Evaluates the job
         # conditions for that push and for every other event.
         run: python3 Build/Scripts/check-event-conditions.py .github/workflows
+      - name: Check that a dropped merge group stops its jobs
+        # Runs the step against a stand-in gh, and compares its copies in
+        # ci.yml and e2e.yml.
+        run: python3 Build/Scripts/check-merge-group.py .github/workflows
 
   lint-php:
     name: Lint PHP

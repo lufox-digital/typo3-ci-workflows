@@ -157,6 +157,8 @@ gh api repos/lufox-digital/REPO/hooks --method POST \
 
 A merge queue pushes a tree to the default branch that its `merge_group` run has already tested. On that push (actor `github-merge-queue[bot]`) the jobs of `license-check.yml` and `fuzz.yml` and the Composer audit of `security.yml` are skipped, without starting a runner. Opengrep runs on every push. `ci.yml` and `e2e.yml` look up the `merge_group` run of the same commit in their preflight and skip the push only if it succeeded. Pushes by anyone else, and repositories without a merge queue, run everything.
 
+In a `merge_group` run, each test and PHPStan job of `ci.yml` and each job of `e2e.yml` first checks that its group is still in the queue. GitHub does not cancel the runs of a group that was dropped, for example after another check failed. Such a job then fails within seconds with "This merge group left the merge queue without being merged", which says nothing about the pull request. A job that has already started its tests is not stopped.
+
 In a repository with a merge queue, a caller of these workflows needs `merge_group:` among its triggers; otherwise the skipped jobs do not run for the merged tree at all. A push run in which every job is skipped ends as `skipped`, which the [release gate](#release-gate) does not accept as success.
 
 ### CI image mirror

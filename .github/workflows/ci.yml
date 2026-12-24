@@ -1022,6 +1022,39 @@ jobs:
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
         exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      # GitHub does not cancel the runs of a group that left the merge queue,
+      # and their jobs keep taking runners. Comes before harden-runner so that
+      # such a job ends at once. Fails only if the group is gone in two reads
+      # 10 seconds apart; an unclear answer lets the job run. e2e.yml carries
+      # the same step, and Build/Scripts/check-merge-group.py compares them.
+      - &merge-group-check
+        name: Stop if the merge queue dropped this group
+        if: ${{ github.event_name == 'merge_group' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          GROUP: ${{ github.ref_name }}
+          BASE: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            status=0
+            tip=$(gh api "repos/${REPO}/git/ref/heads/${GROUP}" --jq .object.sha 2>&1) || status=$?
+            if [[ "$status" != 0 && "$tip" == *"(HTTP 404)"* ]]; then
+              tip=deleted
+            elif [[ "$tip" == "$SHA" || ! "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+              exit 0
+            fi
+            # A merged group loses its branch as well; its commit is then part
+            # of the target branch.
+            position=$(gh api "repos/${REPO}/compare/${SHA}...${BASE#refs/heads/}?per_page=1" --jq .status 2>&1) || exit 0
+            [[ "$position" == behind || "$position" == diverged ]] || exit 0
+            [[ "$attempt" == 2 ]] || sleep 10
+          done
+          echo "::error::This merge group left the merge queue without being merged (queue branch: ${tip}), so its result is not needed. This job stops to free the runner; the pull request itself has no failure here."
+          exit 1
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -1555,6 +1588,7 @@ jobs:
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
         exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -1719,6 +1753,7 @@ jobs:
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
         exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -1873,6 +1908,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -2035,6 +2071,7 @@ jobs:
         typo3: ${{ fromJSON(inputs.typo3-versions) }}
         exclude: ${{ fromJSON(needs.preflight.outputs.bounds-exclude || inputs.matrix-exclude) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -2884,6 +2921,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.preflight.outputs.compact-matrix) }}
     steps:
+      - *merge-group-check
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
