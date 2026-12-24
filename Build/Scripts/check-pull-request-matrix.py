@@ -27,8 +27,10 @@ ROWS = [{"php": "8.4", "typo3": "^14.3", "db": "mysql", "image": "mysql:8"},
         {"php": "8.4", "typo3": "^14.3", "db": "postgres", "image": "postgres:16"}]
 GH = r"""gh() {
   printf '%s\n' "$*" >> "$CALLS"
-  [[ "$RULES" != unreadable ]] || return 1
-  printf '%s' "$RULES"
+  local answer=$RULES
+  [[ "$2" != */branches/* || "$2" == */rules/branches/* ]] || answer=$BRANCH
+  [[ "$answer" != unreadable ]] || return 1
+  printf '%s' "$answer"
 }
 """
 
@@ -36,6 +38,13 @@ GH = r"""gh() {
 def required(*contexts: str) -> dict:
     return {"type": "required_status_checks",
             "parameters": {"required_status_checks": [{"context": name} for name in contexts]}}
+
+
+def classic(*contexts: str) -> dict:
+    return {"name": "main", "protected": True, "protection": {
+        "enabled": bool(contexts), "required_status_checks": {
+            "enforcement_level": "everyone" if contexts else "off", "contexts": list(contexts),
+            "checks": [{"context": name, "app_id": 15368} for name in contexts]}}}
 
 
 GOOD_RULES = [QUEUE, required("ci / All CI checks", "e2e / E2E (TYPO3 ^13.4.21, fsc)")]
@@ -48,7 +57,8 @@ def text(value) -> str:
 class Plan:
     """Run the planner steps for one caller and keep the preflight outputs."""
 
-    def __init__(self, workflow: dict, rules=GOOD_RULES, event="pull_request", base="main", pin=None, **inputs):
+    def __init__(self, workflow: dict, rules=GOOD_RULES, branch=classic(), event="pull_request", base="main", pin=None,
+                 **inputs):
         defaults = {name: item.get("default", "") for name, item in workflow["on"]["workflow_call"]["inputs"].items()}
         given = {name.replace("_", "-"): value for name, value in inputs.items()}
         assert given.keys() <= defaults.keys(), given
@@ -70,7 +80,8 @@ class Plan:
                 output.touch()
                 env = {name: text(evaluate(value, self.context)) for name, value in step["env"].items()}
                 env.update(PATH=os.environ["PATH"], GITHUB_OUTPUT=str(output), CALLS=str(calls),
-                           RULES=rules if isinstance(rules, str) else json.dumps(rules))
+                           RULES=rules if isinstance(rules, str) else json.dumps(rules),
+                           BRANCH=branch if isinstance(branch, str) else json.dumps(branch))
                 result = subprocess.run(["bash", "-eo", "pipefail", "-c", GH + step["run"]], env=env,
                                         text=True, capture_output=True, timeout=30)
                 self.status, self.log = result.returncode, self.log + result.stdout + result.stderr
@@ -121,10 +132,14 @@ def main() -> int:
         {"php": PHP, "typo3": TYPO3, "exclude": []}, separators=(",", ":")), "full server matrix changed"
 
     plan = check("bounds", BOTH_ENDS, **bounds)
-    assert plan.calls == ["api repos/owner/repo/rules/branches/main?per_page=100"], plan.calls
+    assert plan.calls == ["api repos/owner/repo/rules/branches/main?per_page=100",
+                          "api repos/owner/repo/branches/main"], plan.calls
     assert "PHP 8.2/TYPO3 ^13.4, PHP 8.5/TYPO3 ^14.3" in plan.log, plan.log
     plan = check("base branch with a slash", BOTH_ENDS, base="release/1.x", **bounds)
-    assert plan.calls == ["api repos/owner/repo/rules/branches/release%2F1.x?per_page=100"], plan.calls
+    assert plan.calls == ["api repos/owner/repo/rules/branches/release%2F1.x?per_page=100",
+                          "api repos/owner/repo/branches/release%2F1.x"], plan.calls
+    check("classic protection without a PHP cell", BOTH_ENDS,
+          branch=classic("security / Composer Audit", "e2e / E2E (TYPO3 ^13.4.21, fsc)"), **bounds)
 
     for event in ("merge_group", "push", "schedule", "workflow_dispatch"):
         assert check(f"bounds on {event}", every, event=event, **bounds).calls == [], event
@@ -145,6 +160,18 @@ def main() -> int:
         "a full page of rules": GOOD_RULES + [{"type": "deletion"}] * 98,
     }.items():
         assert "full matrix" in check(label, every, rules=rules, **bounds).log, label
+
+    # The rules endpoint does not list what classic branch protection requires.
+    for label, branch in {
+        "API error": "unreadable",
+        "no JSON": "<html>",
+        "empty answer": "",
+        "error object": {"message": "Not Found"},
+        "no protection in the answer": {"name": "main", "protected": True},
+        "required PHPStan cell": classic("ci / PHPStan (8.4, ^14.3)"),
+        "required compact cell": classic("security / Composer Audit", "ci / Tests (PHP 8.4, TYPO3 ^14.3)"),
+    }.items():
+        assert "full matrix" in check(f"classic protection: {label}", every, branch=branch, **bounds).log, label
 
     three = {"typo3_versions": '["^14.3","^12.4","^13.4"]', **bounds}
     check("a TYPO3 major in between keeps its highest cell",

@@ -25,8 +25,9 @@ on:
           the cell that checks the packaging metadata and checks the PHP syntax
           only on the PHP versions that keep a cell. The reduction applies
           only where the rules of the base branch hold a merge queue, require
-          a context ending in "/ All CI checks" and name no PHP cell;
-          otherwise the full matrix runs. Rows of functional-db-matrix and
+          a context ending in "/ All CI checks" and name no PHP cell, and
+          where its classic protection names none either; otherwise the full
+          matrix runs. Rows of functional-db-matrix and
           all other events are never reduced. A caller that narrows
           php-versions or typo3-versions on merge_group must stay on "full":
           the cells left out here would run nowhere before the merge.
@@ -641,7 +642,9 @@ jobs:
       # request can do with the ends of it. Every doubt keeps the full matrix:
       # unreadable rules, no queue (also a stacked pull request, whose base
       # branch has none), no required aggregate, or a required context that
-      # names a PHP cell and would never report. The reduction is a longer
+      # names a PHP cell and would never report. The rules endpoint leaves out
+      # classic branch protection; the branch endpoint lists its required
+      # contexts and needs only `contents: read`. The reduction is a longer
       # exclude list, which leaves the matrix axes and the job names as they
       # are.
       - name: Reduce the pull request matrix
@@ -675,15 +678,21 @@ jobs:
           ref=$(jq -rn --arg ref "$BASE_REF" '$ref | @uri')
           rules=$(gh api "repos/${REPO}/rules/branches/${ref}?per_page=100" 2>/dev/null) \
             || full "the rules of $BASE_REF could not be read"
+          branch=$(gh api "repos/${REPO}/branches/${ref}" 2>/dev/null) \
+            || full "the protection of $BASE_REF could not be read"
+          jq -e '.protection.required_status_checks.contexts | type == "array"' \
+            <<< "$branch" > /dev/null 2>&1 \
+            || full "the protection of $BASE_REF could not be read"
           # A full page can hide a further rule.
-          jq -e '
-            [.[] | select(.type == "required_status_checks")
+          jq -se '
+            .[0] as $rules | .[1].protection.required_status_checks.contexts as $classic
+            | [$rules[] | select(.type == "required_status_checks")
               | .parameters.required_status_checks[].context] as $contexts
-            | length < 100
-              and any(.[]; .type == "merge_queue")
+            | ($rules | length) < 100
+              and any($rules[]; .type == "merge_queue")
               and any($contexts[]; endswith("/ All CI checks"))
-              and all($contexts[]; test("\\((PHP )?[0-9]+(\\.[0-9]+)+[,)]") | not)
-          ' <<< "$rules" > /dev/null 2>&1 \
+              and all(($contexts + $classic)[]; test("\\((PHP )?[0-9]+(\\.[0-9]+)+[,)]") | not)
+          ' <<< "$rules $branch" > /dev/null 2>&1 \
             || full "$BASE_REF has no merge queue, does not require All CI checks, or requires a PHP cell"
 
           # Versions are compared as numbers, in any input order. A version

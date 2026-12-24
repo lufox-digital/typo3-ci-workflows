@@ -290,9 +290,7 @@ Preflight reads the rules of the pull request's base branch and reduces the matr
 
 - a merge queue rule is active,
 - a required check ends in `/ All CI checks`,
-- no required check names a PHP cell, such as `ci / PHPStan (8.4, ^14.3)`. A cell that does not run never reports, so the pull request would stay blocked.
-
-Required checks of a classic branch protection are not part of these rules, so preflight cannot see a PHP cell named there.
+- no required check names a PHP cell, such as `ci / PHPStan (8.4, ^14.3)`, neither in the rules nor in a classic branch protection. A cell that does not run never reports, so the pull request would stay blocked.
 
 > [!WARNING]
 > **A caller that narrows `php-versions` or `typo3-versions` on `merge_group` must keep `pull-request-matrix: full`.**
