@@ -887,4 +887,19 @@ jobs:
           echo "  issues=$ISSUES_URL"
           echo "  repository=$REPOSITORY_URL"
 
-          php ~/.composer/vendor/bin/tailor ter:update "${TAILOR_ARGS[@]}" "$KEY"
+          # TER limits requests, and this one follows the upload and the polling
+          # above. Only that answer is repeated; any other failure ends the step.
+          for ATTEMPT in 1 2 3; do
+            STATUS=0
+            OUTPUT=$(php ~/.composer/vendor/bin/tailor ter:update "${TAILOR_ARGS[@]}" "$KEY" 2>&1) || STATUS=$?
+            printf '%s\n' "$OUTPUT"
+            if [[ "$STATUS" -eq 0 ]]; then
+              exit 0
+            fi
+            if [[ "$OUTPUT" != *"Status 429"* || "$ATTEMPT" -eq 3 ]]; then
+              exit "$STATUS"
+            fi
+            WAIT=$((ATTEMPT * 60))
+            echo "TER answered 429 (attempt $ATTEMPT of 3), retrying in ${WAIT}s"
+            sleep "$WAIT"
+          done
