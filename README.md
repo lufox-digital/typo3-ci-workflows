@@ -313,7 +313,8 @@ cell must then produce `coverage-functional.xml`, while the other cells still
 execute their complete functional suite without requesting or uploading that
 report. `[]` explicitly disables only functional coverage. Unit coverage and
 requested JUnit reports remain required as before. An absent report never
-selects coverage-off. Invalid JSON, duplicate or unretained PHP versions, an
+selects coverage-off. A cell without functional coverage runs its functional
+suite with `XDEBUG_MODE=off`. Invalid JSON, duplicate or unretained PHP versions, an
 explicit declaration outside compact mode, or enabling functional coverage
 while global coverage is disabled fail preflight before test-matrix allocation.
 Custom commands run unchanged and must implement the declared selection and

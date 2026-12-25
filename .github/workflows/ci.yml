@@ -3020,6 +3020,9 @@ jobs:
         env:
           FUNCTIONAL_TEST_COMMAND: ${{ inputs.functional-test-command }}
           UPLOAD_COVERAGE: ${{ matrix.functional_coverage }}
+          # setup-php leaves Xdebug in coverage mode for the unit suite. In that
+          # mode it slows every test, also when no coverage is collected.
+          XDEBUG_MODE: ${{ matrix.functional_coverage && 'coverage' || 'off' }}
           UPLOAD_TEST_RESULTS: ${{ inputs.upload-test-results }}
           typo3DatabaseDriver: pdo_sqlite
           PATH_COVERAGE: ${{ matrix.functional_coverage && inputs.coverage-tool == 'xdebug' && inputs.path-coverage }}
