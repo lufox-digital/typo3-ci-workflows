@@ -223,6 +223,7 @@ assert_yaml '.on.workflow_call.inputs["functional-coverage-php-versions"].defaul
 # shellcheck disable=SC2016
 assert_yaml '(.jobs["compact-tests"].steps[] | select(.name == "Run unit tests") | .env) == (.jobs["unit-tests"].steps[] | select(.name == "Run unit tests") | .env)
     and (.jobs["compact-tests"].steps[] | select(.name == "Run functional tests") | .env.UPLOAD_COVERAGE) == "${{ matrix.functional_coverage }}"
+    and (.jobs["compact-tests"].steps[] | select(.name == "Run functional tests") | .env.XDEBUG_MODE) == "${{ matrix.functional_coverage && '\''coverage'\'' || '\''off'\'' }}"
     and (.jobs["compact-tests"].steps[] | select(.name == "Run functional tests") | .env.PATH_COVERAGE) == "${{ matrix.functional_coverage && inputs.coverage-tool == '\''xdebug'\'' && inputs.path-coverage }}"
     and (.jobs["compact-tests"].steps[] | select(.name == "Upload functional coverage to Codecov") | .if) == "${{ !cancelled() && matrix.functional_coverage && steps.functional.outcome == '\''success'\'' }}"
     and (.jobs["compact-tests"].steps[] | select(.name == "Verify test reports") | .env.FUNCTIONAL_COVERAGE) == "${{ matrix.functional_coverage }}"' 'only compact functional coverage follows the explicit planned boolean'
