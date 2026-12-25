@@ -1,0 +1,235 @@
+name: PHP Checks
+
+# Composer audit, license check and fuzz tests in one job, so that they share
+# one runner and one composer install. The steps are the ones of security.yml,
+# license-check.yml and fuzz.yml; Build/Scripts/check-event-conditions.py
+# compares them. A caller of this workflow passes skip-composer-audit: true to
+# security.yml.
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        description: 'PHP version of the job'
+        required: false
+        type: string
+        default: '8.5'
+      php-extensions:
+        description: 'PHP extensions to install (comma-separated)'
+        required: false
+        type: string
+        default: 'intl, mbstring, xml'
+      forbidden-licenses:
+        description: 'Extended regex (grep -E) matched against the output of `composer licenses --format=json`. The default refuses the SPDX identifiers SSPL-1.0 and BUSL-1.1 (any version, also inside an expression) and the bare strings "SSPL", "BSL" and "BUSL"; BSL-1.0 (Boost) passes.'
+        required: false
+        type: string
+        default: '"(SSPL|BSL|BUSL)"|(^|[^A-Za-z0-9])(SSPL|BUSL)-[0-9]'
+      fuzz-testsuite:
+        description: 'PHPUnit testsuite name for fuzz tests'
+        required: false
+        type: string
+        default: 'Fuzz'
+      phpunit-config:
+        description: 'Path to PHPUnit config file'
+        required: false
+        type: string
+        default: 'Build/phpunit.xml'
+
+# The caller's job needs "contents: read", otherwise the run ends in
+# startup_failure before any job starts.
+permissions: {}
+
+# Composer aborts on the first transient network failure: its CurlDownloader
+# retries curl errno 6/7/16/28/92 (and 35/56 on "Connection reset by peer")
+# and throws on everything else, so an intermittent TLS abort against
+# api.github.com — errno 60, seen across several repositories — kills the job
+# and only a re-run clears it, which is also how a real regression gets waved
+# through. `composer_retry` retries up to three times, but only when the
+# failure output actually names a transport error; a dependency-resolution
+# failure still fails on the first attempt.
+env:
+  COMPOSER_RETRY: |
+    composer_retry() {
+      local attempt status log
+      log=$(mktemp)
+      for attempt in 1 2 3; do
+        set +e
+        composer "$@" 2>&1 | tee "$log"
+        status=${PIPESTATUS[0]}
+        set -e
+        if [[ "$status" == 0 ]]; then
+          rm -f "$log"
+          return 0
+        fi
+        if ! grep -qiE 'curl error|failed to download|could not be downloaded|could not fetch|could not resolve host|ssl certificate problem|operation timed out|connection reset' "$log"; then
+          rm -f "$log"
+          echo "::error::composer $* failed (exit $status) with no transport error in its output; not retried"
+          return "$status"
+        fi
+        if [[ "$attempt" == 3 ]]; then
+          rm -f "$log"
+          echo "::error::composer $* failed on all 3 attempts (exit $status)"
+          return "$status"
+        fi
+        echo "::warning::composer $* hit a network error (exit $status, attempt $attempt/3); retrying"
+        sleep $((attempt * 5))
+      done
+    }
+
+jobs:
+  php-checks:
+    name: PHP Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The merge queue's push to the default branch carries the tree that the
+    # merge_group run has tested, so it is not tested again. Every other push
+    # runs. A caller needs merge_group among its triggers for this. The actor
+    # check grants nothing: a wrong match would only skip this job on a push.
+    if: ${{ !(github.event_name == 'push' && github.actor == 'github-merge-queue[bot]') }} # zizmor: ignore[bot-conditions]
+    permissions:
+      contents: read
+    # Once the install has succeeded, each check runs and reports even if an
+    # earlier one failed; any failure fails the job.
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.php-extensions }}
+          coverage: none
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.json') }}
+          restore-keys: ${{ runner.os }}-composer-
+
+      - name: Install dependencies
+        id: install
+        env:
+          COMPOSER_ALLOW_SUPERUSER: '1'
+        run: |
+          composer config --no-plugins allow-plugins true
+          composer config --no-plugins audit.block-insecure false
+          eval "$COMPOSER_RETRY"
+          composer_retry install --prefer-dist --no-progress
+
+      - name: Run Composer Audit
+        # The advisory endpoint is a network dependency of a REQUIRED check: when
+        # packagist.org answers 5xx, `composer audit` exits 100 and every PR in
+        # flight is thrown out of the merge queue (observed 2026-08-09,
+        # netresearch/t3x-nr-llm#686 — HTTP 502, identical run green 30 minutes
+        # earlier). `--ignore-unreachable` would fix that by making the audit
+        # pass SILENTLY on any outage, which turns a security gate off exactly
+        # when nobody notices. Retry instead, and only downgrade to a visible
+        # warning when the source stays unreachable — a real advisory still
+        # fails the job on the first attempt.
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            if composer audit --format=plain --abandoned=report >audit.log 2>&1; then
+              cat audit.log
+              exit 0
+            fi
+            if grep -qiE 'could not be downloaded|failed to (open|download)|curl error|operation timed out' audit.log; then
+              echo "attempt ${attempt}/3: advisory source unreachable"
+              head -20 audit.log
+              [ "${attempt}" -lt 3 ] && sleep $((attempt * 15))
+              continue
+            fi
+            cat audit.log
+            exit 1
+          done
+          cat audit.log
+          echo "::warning title=Composer audit inconclusive::The advisory source was unreachable on all 3 attempts, so dependencies were NOT audited in this run. Re-run this job once the source is back."
+          exit 0
+
+      - name: Check licenses
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          FORBIDDEN_PATTERN: ${{ inputs.forbidden-licenses }}
+        run: |
+          composer licenses --format=json > licenses.json
+          {
+            echo "## PHP Dependency Licenses"
+            echo '```json'
+            head -100 licenses.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if grep -E "$FORBIDDEN_PATTERN" licenses.json; then
+            SAFE_PATTERN="${FORBIDDEN_PATTERN//$'\n'/}"
+            SAFE_PATTERN="${SAFE_PATTERN//$'\r'/}"
+            echo "::error::Found forbidden licenses matching pattern: $SAFE_PATTERN"
+            exit 1
+          fi
+
+      - name: Detect a fuzz testsuite
+        id: detect
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # The suite decides, not the caller (#197). Without a suite the fuzz
+        # step is skipped.
+        env:
+          PHPUNIT_CONFIG: ${{ inputs.phpunit-config }}
+          FUZZ_SUITE: ${{ inputs.fuzz-testsuite }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$PHPUNIT_CONFIG" ]; then
+            echo "has-fuzz=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$PHPUNIT_CONFIG not found — no fuzz suite detected."
+            exit 0
+          fi
+          # The configured name first, then any suite whose name starts with
+          # "fuzz" — the fleet spells it Fuzz, fuzz and fuzzy. The NAME is what
+          # gets reported, not just yes/no: detecting case-insensitively while
+          # selecting with the configured spelling ran phpunit against a suite
+          # that does not exist, which exits 1 on "No tests executed". Three of
+          # the four repositories with fuzz tests spell it differently from the
+          # default.
+          found=""
+          if grep -qE "<testsuite name=\"${FUZZ_SUITE}\"" "$PHPUNIT_CONFIG"; then
+            found="${FUZZ_SUITE}"
+          else
+            # `|| true`: a config that declares no fuzz suite at all is the
+            # answer this branch exists to produce. Without it grep exits 1,
+            # `set -o pipefail` carries that out of the command substitution
+            # and `set -e` kills the step — so every consumer with a phpunit
+            # config and no fuzz suite fails the job instead of skipping it,
+            # and `All security checks` needs this job.
+            found="$(grep -oiE '<testsuite name="fuzz[a-z]*"' "$PHPUNIT_CONFIG" \
+              | head -n1 | sed -E 's/.*name="([^"]+)".*/\1/' || true)"
+          fi
+          if [ -n "$found" ]; then
+            echo "has-fuzz=true" >> "$GITHUB_OUTPUT"
+            echo "fuzz-suite=$found" >> "$GITHUB_OUTPUT"
+            echo "::notice::fuzz testsuite \"$found\" found in $PHPUNIT_CONFIG — running it."
+          else
+            echo "has-fuzz=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::no fuzz testsuite in $PHPUNIT_CONFIG — skipping."
+          fi
+
+      - name: Run Fuzz Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.detect.outputs.has-fuzz == 'true' }}
+        env:
+          PHPUNIT_CONFIG: ${{ inputs.phpunit-config }}
+          FUZZ_SUITE: ${{ steps.detect.outputs.fuzz-suite || inputs.fuzz-testsuite }}
+        # Resolve the binary through Composer's own bin-dir setting instead
+        # of a hard-coded `.Build/bin`: the fleet spells that directory
+        # `.Build`, `.build` and `vendor`, and every other job in this
+        # repository already goes through composer scripts for that reason.
+        run: |
+          "$(composer config --no-plugins bin-dir)/phpunit" -c "$PHPUNIT_CONFIG" --testsuite "$FUZZ_SUITE" --no-coverage --colors=never

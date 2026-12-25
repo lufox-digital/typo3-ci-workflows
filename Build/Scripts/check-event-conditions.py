@@ -20,7 +20,7 @@ OTHER_EVENTS = (("push", "someone"), ("push", "renovate[bot]"), ("pull_request",
                 ("workflow_dispatch", "someone"))
 ENABLED = {"run-mutation-tests": True}
 SKIP_QUEUE_PUSH = {"security": ["composer-audit"], "license-check": ["php-licenses"],
-                   "fuzz": ["fuzz-tests", "mutation-testing"]}
+                   "fuzz": ["fuzz-tests", "mutation-testing"], "php-checks": ["php-checks"]}
 # Opengrep uploads its SARIF on push only. Release checks read the push runs of
 # ci.yml and docs.yml by commit and need them to end in success, not skipped.
 RUN_ON_QUEUE_PUSH = {"security": ["opengrep"], "ci": ["preflight", "gate"], "docs": ["render"], "e2e": ["preflight"]}
@@ -28,7 +28,7 @@ RUN_ON_QUEUE_PUSH = {"security": ["opengrep"], "ci": ["preflight", "gate"], "doc
 
 def main() -> int:
     directory = Path(sys.argv[1])
-    workflows = {name: load_workflow(directory / f"{name}.yml") for name in ("security", "license-check", "fuzz", "e2e", "ci", "docs")}
+    workflows = {name: load_workflow(directory / f"{name}.yml") for name in ("security", "license-check", "fuzz", "php-checks", "e2e", "ci", "docs")}
     cases = 0
 
     def expect(name: str, job: str, event: tuple, expected: bool, inputs: dict | None = None, needs: dict | None = None):
@@ -68,6 +68,35 @@ def main() -> int:
             context = {"inputs": {"run-fuzz-tests": wanted}, "steps": {"detect": {"outputs": {"has-fuzz": found}}}}
             runs = bool(evaluate(step.get("if", "always()"), context))
             assert runs == (expected or index <= detected), f"fuzz step {step['name']}: runs={runs} for {context}"
+            cases += 1
+
+    # php-checks.yml runs the checks of three workflows in one job: the same
+    # commands with the same defaults, and none hidden by an earlier failure.
+    combined = {step["name"]: step for step in workflows["php-checks"]["jobs"]["php-checks"]["steps"]}
+    for name, job, step_name in (("security", "composer-audit", "Install dependencies"),
+                                 ("security", "composer-audit", "Run Composer Audit"),
+                                 ("license-check", "php-licenses", "Check licenses"),
+                                 ("fuzz", "fuzz-tests", "Detect a fuzz testsuite"),
+                                 ("fuzz", "fuzz-tests", "Run Fuzz Tests")):
+        source = next(step for step in workflows[name]["jobs"][job]["steps"] if step["name"] == step_name)
+        copy = combined[step_name]
+        assert (copy["run"], copy.get("env")) == (source["run"], source.get("env")), f"php-checks.yml: {step_name} differs from {name}.yml"
+        assert "continue-on-error" not in copy, f"php-checks.yml: {step_name} cannot fail the job"
+        cases += 1
+    for name in ("security", "license-check", "fuzz"):
+        assert workflows["php-checks"]["env"] == workflows[name]["env"], f"php-checks.yml: env differs from {name}.yml"
+        own = workflows["php-checks"]["on"]["workflow_call"]["inputs"]
+        for key, item in workflows[name]["on"]["workflow_call"]["inputs"].items():
+            assert key not in own or own[key]["default"] == item["default"], f"php-checks.yml: default of {key} differs from {name}.yml"
+    assert "if" not in combined["Run Composer Audit"], "the audit follows the install directly"
+    for step_name in ("Check licenses", "Detect a fuzz testsuite", "Run Fuzz Tests"):
+        for outcome, found, cancelled in (("success", "true", False), ("success", "false", False), ("failure", "true", False),
+                                          ("skipped", "true", False), ("success", "true", True)):
+            condition = combined[step_name]["if"]
+            assert "cancelled()" in condition, f"{step_name}: without a status function GitHub adds success()"
+            context = {"steps": {"install": {"outcome": outcome}, "detect": {"outputs": {"has-fuzz": found}}}}
+            expected = outcome == "success" and not cancelled and (step_name != "Run Fuzz Tests" or found == "true")
+            assert bool(evaluate(condition, context, cancelled)) == expected, f"php-checks.yml: {step_name} for {context}, cancelled={cancelled}"
             cases += 1
 
     # E2E: the preflight runs only where it has something to decide.

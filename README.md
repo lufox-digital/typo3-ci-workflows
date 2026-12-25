@@ -130,6 +130,7 @@ gh api repos/lufox-digital/REPO/hooks --method POST \
 | [`codeql.yml`](#codeql) | GitHub CodeQL security scanning | push, schedule |
 | [`dependency-review.yml`](#dependency-review) | Dependency vulnerability review | PR only |
 | [`license-check.yml`](#license-check) | PHP dependency license audit | push, PR |
+| [`php-checks.yml`](#php-checks) | Composer audit, license check and fuzz tests in one job | push, PR |
 | [`scorecard.yml`](#scorecard) | OpenSSF Scorecard analysis | push, schedule |
 
 ### Release & Publish
@@ -155,7 +156,7 @@ gh api repos/lufox-digital/REPO/hooks --method POST \
 
 ### Runs after a merge queue
 
-A merge queue pushes a tree to the default branch that its `merge_group` run has already tested. On that push (actor `github-merge-queue[bot]`) the jobs of `license-check.yml` and `fuzz.yml` and the Composer audit of `security.yml` are skipped, without starting a runner. Opengrep runs on every push. `ci.yml` and `e2e.yml` look up the `merge_group` run of the same commit in their preflight and skip the push only if it succeeded. Pushes by anyone else, and repositories without a merge queue, run everything.
+A merge queue pushes a tree to the default branch that its `merge_group` run has already tested. On that push (actor `github-merge-queue[bot]`) the jobs of `license-check.yml`, `fuzz.yml` and `php-checks.yml` and the Composer audit of `security.yml` are skipped, without starting a runner. Opengrep runs on every push. `ci.yml` and `e2e.yml` look up the `merge_group` run of the same commit in their preflight and skip the push only if it succeeded. Pushes by anyone else, and repositories without a merge queue, run everything.
 
 In a `merge_group` run, each test and PHPStan job of `ci.yml` and each job of `e2e.yml` first checks that its group is still in the queue. GitHub does not cancel the runs of a group that was dropped, for example after another check failed. Such a job then fails within seconds with "This merge group left the merge queue without being merged", which says nothing about the pull request. A job that has already started its tests is not stopped.
 
@@ -729,6 +730,42 @@ jobs:
 |-------|------|---------|-------------|
 | `php-version` | string | `8.5` | PHP version for license checking |
 | `forbidden-licenses` | string | `"(SSPL\|BSL\|BUSL)"\|(^\|[^A-Za-z0-9])(SSPL\|BUSL)-[0-9]` | Extended regex matched against `composer licenses --format=json`. The default refuses `SSPL-1.0` and `BUSL-1.1` (also inside a licence expression) and the bare strings `SSPL`, `BSL` and `BUSL`; `BSL-1.0` (Boost Software License) passes. |
+
+---
+
+## PHP Checks
+
+The Composer audit of [`security.yml`](#security), the [license check](#license-check) and the fuzz tests of [`fuzz.yml`](#fuzzing) in one job with one `composer install`: one runner instead of three. Each check runs and reports even if an earlier one failed; a failed install fails the job before the checks.
+
+### Minimal caller
+
+```yaml
+jobs:
+  security:
+    uses: lufox-digital/typo3-ci-workflows/.github/workflows/security.yml@main
+    permissions:
+      contents: read
+      security-events: write
+    with:
+      skip-composer-audit: true
+
+  php-checks:
+    uses: lufox-digital/typo3-ci-workflows/.github/workflows/php-checks.yml@main
+    permissions:
+      contents: read
+```
+
+### Inputs
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `php-version` | string | `8.5` | PHP version of the job |
+| `php-extensions` | string | `intl, mbstring, xml` | PHP extensions to install |
+| `forbidden-licenses` | string | as in [`license-check.yml`](#license-check) | Extended regex matched against `composer licenses --format=json` |
+| `fuzz-testsuite` | string | `Fuzz` | PHPUnit testsuite name for fuzz tests. Without it, a suite whose name starts with `fuzz` runs; without either, the fuzz step is skipped. |
+| `phpunit-config` | string | `Build/phpunit.xml` | Path to PHPUnit config |
+
+Mutation testing stays in `fuzz.yml`.
 
 ---
 
