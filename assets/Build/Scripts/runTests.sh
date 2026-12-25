@@ -232,6 +232,10 @@ Options:
         Runs `composer require typo3/cms-core:CONSTRAINT` + update in a
         short-lived container. A bare major becomes a caret range
         (`-t 14` is `^14`). Skip to use whatever composer.lock resolves to.
+        Changes composer.json, composer.lock and the installed packages.
+        Afterwards restore composer.json and run `-s composerUpdate`.
+        12.4 cannot be installed next to this package, whose
+        saschaegerer/phpstan-typo3 requires TYPO3 13.4.3 or later.
         Matches the matrix cell in .github/workflows/ci.yml so local
         runs are reproducible against CI combinations.
 
@@ -888,23 +892,26 @@ if [[ -n "${TYPO3_VERSION}" ]]; then
     else
         TYPO3_CONSTRAINT="${TYPO3_VERSION}"
     fi
+    # The update names no package. With `typo3/cms-core` named, composer keeps
+    # every package that requires core at its locked version, so a switch to
+    # another major fails; without a composer.lock it refuses a partial update.
+    # A composer process of its own dumps the autoloader: the update replaces
+    # the plugin typo3/class-alias-loader while the replaced version is loaded,
+    # and that one fails on a class the installed version lacks.
+    TYPO3_SWITCH_PARAMS="${CONTAINER_COMMON_PARAMS} -e COMPOSER_CACHE_DIR=.Build/.cache/composer -e COMPOSER_ROOT_VERSION=${COMPOSER_ROOT_VERSION} -e CAPTAINHOOK_DISABLE=true"
     echo "⟳ Requiring typo3/cms-core:${TYPO3_CONSTRAINT} (matches -t ${TYPO3_VERSION})"
-    ${CONTAINER_BIN} run ${CONTAINER_COMMON_PARAMS} --name typo3-require-${SUFFIX} \
-        -e COMPOSER_CACHE_DIR=.Build/.cache/composer \
-        -e COMPOSER_ROOT_VERSION=${COMPOSER_ROOT_VERSION} \
-        -e CAPTAINHOOK_DISABLE=true \
+    ${CONTAINER_BIN} run ${TYPO3_SWITCH_PARAMS} --name typo3-require-${SUFFIX} \
         ${IMAGE_PHP} composer require \
             --no-interaction --no-progress --no-scripts --no-update \
             "typo3/cms-core:${TYPO3_CONSTRAINT}" \
         || { echo "typo3/cms-core require failed for ${TYPO3_CONSTRAINT}"; exit 1; }
-    ${CONTAINER_BIN} run ${CONTAINER_COMMON_PARAMS} --name typo3-update-${SUFFIX} \
-        -e COMPOSER_CACHE_DIR=.Build/.cache/composer \
-        -e COMPOSER_ROOT_VERSION=${COMPOSER_ROOT_VERSION} \
-        -e CAPTAINHOOK_DISABLE=true \
+    ${CONTAINER_BIN} run ${TYPO3_SWITCH_PARAMS} --name typo3-update-${SUFFIX} \
         ${IMAGE_PHP} composer update \
-            --no-interaction --no-progress --no-scripts --with-all-dependencies \
-            typo3/cms-core \
+            --no-interaction --no-progress --no-scripts --no-autoloader --with-all-dependencies \
         || { echo "typo3/cms-core update failed for ${TYPO3_CONSTRAINT}"; exit 1; }
+    ${CONTAINER_BIN} run ${TYPO3_SWITCH_PARAMS} --name typo3-autoload-${SUFFIX} \
+        ${IMAGE_PHP} composer dump-autoload --no-interaction --no-scripts \
+        || { echo "autoload dump failed for ${TYPO3_CONSTRAINT}"; exit 1; }
 fi
 
 # PHP performance options

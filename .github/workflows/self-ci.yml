@@ -532,6 +532,12 @@ jobs:
         # end to end against a stand-in docker that records the network calls.
         run: bash Build/Scripts/check-runner-network-cleanup.sh assets/Build/Scripts/runTests.sh
 
+      - name: Check -t switches the whole TYPO3 set
+        # Runs the runner with -t against a stand-in docker and reads the
+        # composer calls: an update that names typo3/cms-core cannot change
+        # the TYPO3 major, because the packages that require core stay locked.
+        run: bash Build/Scripts/check-runner-typo3-switch.sh assets/Build/Scripts/runTests.sh
+
       - name: Check the runner mounts a worktree's git directory
         # In a worktree `.git` points outside the extension, and the containers
         # mounted only the extension, so git failed in every one of them. Runs
