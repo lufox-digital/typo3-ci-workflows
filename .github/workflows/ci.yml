@@ -274,7 +274,10 @@ on:
         default: ''
 
       skip-runner-pin-only:
-        description: Skip this matrix on Renovate PRs that only refresh harden-runner pins in checks.yml.
+        description: >-
+          Skip this matrix on Renovate PRs that only refresh harden-runner pins in checks.yml.
+          The skipped matrix jobs report without the matrix values, so require
+          `All CI checks` of this call, not one of its cells; see `skip-paths`.
         type: boolean
         default: false
 
@@ -286,11 +289,15 @@ on:
           Patterns are shell `case` globs, so `*` also crosses `/`
           (`Documentation/*` matches `Documentation/a/b.rst`).
 
-          Gating happens INSIDE preflight, not via the caller's `paths-ignore`.
-          That is deliberate and load-bearing: a branch ruleset names the matrix
-          checks as required, and a workflow that never STARTS never reports
-          them, so `paths-ignore` would leave docs PRs permanently BLOCKED. A
-          job that runs and reports `skipped` satisfies the ruleset.
+          Gating happens INSIDE preflight, not via the caller's `paths-ignore`:
+          a workflow that never STARTS reports no check at all, so every
+          required check of it would stay missing.
+
+          Do not require a matrix check such as `Functional Tests (8.4, ^14.3)`
+          together with this input. GitHub does not expand a skipped matrix job.
+          It reports one check without the matrix values, `Functional Tests`, so the
+          required name stays missing and the pull request stays BLOCKED.
+          Require `All CI checks` instead; it reports on every run.
 
           Fails open (runs everything) on any doubt: an API error, a truncated
           file list, or a single changed file outside the globs. `merge_group`

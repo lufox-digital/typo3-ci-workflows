@@ -245,7 +245,7 @@ jobs:
 | `lowest-deps` | boolean | `false` | Run one extra cell with the lowest installable dependencies (`composer update --prefer-lowest --prefer-stable`; with `roave/security-advisories`, the lowest release without a known advisory) on the lowest php/typo3 cell of the matrix. See [Lowest and pinned dependencies](#lowest-and-pinned-dependencies). |
 | `pin-packages` | string | `''` | Space-separated `vendor/package:constraint` pairs applied in that extra cell only (e.g. `guzzlehttp/guzzle:^7.10`). Set alone, it runs the cell with the newest versions of everything else. |
 | `runner-pin-test-php` | string | `''` | Check required job names before opting in. Standard unit and SQLite jobs keep the full matrix when coverage or matrix exclusions are configured. Server database jobs, PHPStan and lint are unchanged. For isolated Renovate harden-runner SHA changes in `checks.yml`, keep the primary PHP version, this PHP version and all functional coverage cells. If either version misses a TYPO3 target the full matrix runs. Leave empty when other test cells are required. Takes precedence over `skip-runner-pin-only`. Has no effect where `pull-request-matrix: bounds` reduces the matrix. |
-| `skip-runner-pin-only` | boolean | `false` | Opt in on additional database matrices only. Skip a Renovate PR when the complete change is a harden-runner pin refresh in `.github/workflows/checks.yml`. Keep the main matrix and security checks enabled. Push and merge queue runs are unaffected. |
+| `skip-runner-pin-only` | boolean | `false` | Opt in on additional database matrices only. Skip a Renovate PR when the complete change is a harden-runner pin refresh in `.github/workflows/checks.yml`. Keep the main matrix and security checks enabled. Push and merge queue runs are unaffected. Do not require a cell of the skipped matrix, see [Path gating](#path-gating). |
 | `skip-paths` | string | `''` | Newline-separated globs. On `pull_request` only, skip the whole workflow when **every** changed file matches. See [Path gating](#path-gating). |
 | `compact-jobs` | boolean | `false` | Opt in to combined SQLite unit/functional cells, lint inside one cell per PHP, and compatible combined quality checks. See [Compact CI](#compact-ci). |
 | `upload-docs-artifact` | boolean | `false` | Upload the CI documentation render as the existing `documentation` PR artifact. |
@@ -452,7 +452,13 @@ Two inputs add one extra cell, reported as its own check, that runs the unit and
 Patterns are shell `case` globs, so `*` also crosses `/` (`Documentation/*` matches `Documentation/a/b.rst`, and `*.md` matches any `.md` at any depth).
 
 > [!IMPORTANT]
-> **Use this instead of the caller's `paths-ignore`, not alongside it.** Branch rulesets name the matrix jobs as required checks, and a workflow that never *starts* never reports them — `paths-ignore` leaves docs PRs permanently BLOCKED. Gating inside `preflight` means the jobs still run and report `skipped`, which satisfies the ruleset.
+> **Use this instead of the caller's `paths-ignore`, not alongside it.** A workflow that never *starts* reports no check at all, so with `paths-ignore` every required check of it stays missing and docs PRs stay BLOCKED.
+
+> [!WARNING]
+> **Do not require a matrix cell of a gated call.** GitHub does not expand a skipped matrix job. It reports one check without the matrix values: `ci / Functional Tests` instead of `ci / Functional Tests (8.4, ^14.3)`. A ruleset that requires the cell waits for a check that never arrives, and the pull request stays BLOCKED. A skipped job without a matrix keeps its name and satisfies the ruleset. `skip-paths` and `skip-runner-pin-only` both skip this way.
+>
+> - **`ci.yml`:** require `<call> / All CI checks`. It reports on every run and fails when a job failed or was cancelled.
+> - **`e2e.yml`:** the workflow has no such job, and the skipped job reports its raw `name` expression, not `E2E`. Add a job with a fixed name to the caller that has `needs` on the call, runs with `if: always()` and fails unless the result is `success`, and require that job.
 
 Safety properties:
 

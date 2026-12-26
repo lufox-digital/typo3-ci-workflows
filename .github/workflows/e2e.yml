@@ -44,11 +44,17 @@ on:
           Patterns are shell `case` globs, so `*` also crosses `/`
           (`Documentation/*` matches `Documentation/a/b.rst`).
 
-          Gating happens INSIDE preflight, not via the caller's `paths-ignore`.
-          That is deliberate and load-bearing: a branch ruleset names the matrix
-          checks as required, and a workflow that never STARTS never reports
-          them, so `paths-ignore` would leave docs PRs permanently BLOCKED. A
-          job that runs and reports `skipped` satisfies the ruleset.
+          Gating happens INSIDE preflight, not via the caller's `paths-ignore`:
+          a workflow that never STARTS reports no check at all, so every
+          required check of it would stay missing.
+
+          Do not require a matrix check such as `E2E (TYPO3 ^14.3)` or `E2E`
+          together with this input. GitHub does not expand a skipped matrix job.
+          It reports one check without the matrix values, named after the raw
+          `name` expression of the job, so the required name stays missing and
+          the pull request stays BLOCKED. Require a job of the caller with a
+          fixed name instead that has `needs` on this call, runs with
+          `if: always()` and fails unless the result is `success`.
 
           Fails open (runs everything) on any doubt: an API error, a truncated
           file list, or a single changed file outside the globs. `merge_group`
