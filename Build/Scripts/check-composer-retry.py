@@ -48,7 +48,7 @@ class Server(BaseHTTPRequestHandler):
         self.end_headers()
 
     def log_message(self, *args):
-        pass
+        """Write no request log: it would hide the result of the check."""
 
 
 def main() -> int:
