@@ -958,6 +958,49 @@ jobs:
             echo "No ext_emconf.php found — skipping check"
           fi
 
+      - name: Check ext_conf_template.txt for cut descriptions
+        if: ${{ matrix.php == fromJSON(inputs.php-versions)[0] }}
+        run: &ci-setting-descriptions |
+          # TYPO3 splits the comment of a setting at every ";" and shows only
+          # the parts with the key cat, type or label. It drops the rest of a
+          # description without a message (AstConstantCommentVisitor in 12.4 to
+          # 14.3). A comment without a setting below it is not shown at all.
+          if [[ ! -f ext_conf_template.txt ]]; then
+            echo "No ext_conf_template.txt found — skipping check"
+            exit 0
+          fi
+          php <<'PHP'
+          <?php
+          $status = 0;
+          $lost = [];
+          foreach (file('ext_conf_template.txt', FILE_IGNORE_NEW_LINES) as $index => $line) {
+              $line = trim($line);
+              if (preg_match('~^(?:#|//)[#/]*(.*)$~', $line, $comment) !== 1) {
+                  if ($line !== '' && $line[0] !== '}') {
+                      foreach ($lost as $number => $text) {
+                          $status = 1;
+                          printf('::error file=ext_conf_template.txt,line=%d::TYPO3 does not show this text of the setting below it: "%s". It cuts a description at ";". Use a period or a comma.' . PHP_EOL, $number, str_replace('%', '%25', $text));
+                      }
+                  }
+                  $lost = [];
+                  continue;
+              }
+              $keys = [];
+              foreach (explode(';', $comment[1]) as $part) {
+                  $key = strtolower(trim(explode('=', $part, 2)[0]));
+                  if (str_contains($part, '=') && in_array($key, ['cat', 'type', 'label'], true) && !isset($keys[$key])) {
+                      $keys[$key] = true;
+                  } elseif (isset($keys['label']) && trim($part) !== '' && !isset($lost[$index + 1])) {
+                      $lost[$index + 1] = trim($part);
+                  }
+              }
+          }
+          if ($status === 0) {
+              echo 'ext_conf_template.txt: OK (no description is cut)', PHP_EOL;
+          }
+          exit($status);
+          PHP
+
       - name: Check .gitattributes for export-ignore
         if: ${{ matrix.php == fromJSON(inputs.php-versions)[0] }}
         run: &ci-export-ignore |
@@ -2980,9 +3023,11 @@ jobs:
         env:
           STRICT_TYPES_COMMAND: *ci-strict-types
           EXPORT_IGNORE_COMMAND: *ci-export-ignore
+          SETTING_DESCRIPTIONS_COMMAND: *ci-setting-descriptions
         run: |
           bash -euo pipefail -c "$STRICT_TYPES_COMMAND"
           bash -euo pipefail -c "$EXPORT_IGNORE_COMMAND"
+          bash -euo pipefail -c "$SETTING_DESCRIPTIONS_COMMAND"
       - name: Get Composer cache directory
         id: composer-cache
         run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
