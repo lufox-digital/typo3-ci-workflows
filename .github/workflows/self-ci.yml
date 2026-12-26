@@ -279,6 +279,9 @@ jobs:
         # with the composer phar setup-php installs.
         run: bash Build/Scripts/check-matrix-cell-lock.sh .github/workflows/ci.yml
 
+      - name: Check that a cut setting description fails the lint job
+        run: bash Build/Scripts/check-setting-descriptions.sh .github/workflows/ci.yml
+
       - name: Check compact CI planning and failure propagation
         run: bash Build/Scripts/check-compact-ci.sh .github/workflows/ci.yml
 

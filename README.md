@@ -264,6 +264,14 @@ jobs:
 |--------|----------|-------------|
 | `CODECOV_TOKEN` | No | Required when `upload-coverage: true` or `upload-test-results: true` |
 
+### Lint
+
+The lint job runs the PHP syntax check on every PHP version. On the first one it also reads three files, without an install:
+
+- `ext_emconf.php` must not declare `strict_types`: TER cannot parse the file then. The job fails.
+- `ext_conf_template.txt`: a description must not contain a semicolon. TYPO3 splits the comment of a setting at every `;` and shows nothing of a description behind it, without a message. The job fails and names the line and the lost text.
+- `.gitattributes` should hold `export-ignore` rules. The job only warns.
+
 ### Auto-detection
 
 Commands are auto-detected from composer scripts (in order):
@@ -283,7 +291,7 @@ A merge queue runs the full matrix on the tree that lands on the default branch.
 - the lowest cell: the lowest PHP version on the lowest TYPO3 version,
 - the highest cell: the highest PHP version on the highest TYPO3 version,
 - for each TYPO3 major strictly between those two, its highest cell,
-- in [compact mode](#compact-ci), also the cell that checks `ext_emconf.php` and `.gitattributes`.
+- in [compact mode](#compact-ci), also the cell that checks `ext_emconf.php`, `ext_conf_template.txt` and `.gitattributes`.
 
 This applies to PHPStan and to the unit, functional, acceptance and compact tests. The `functional-db-matrix` rows and all single-cell jobs run as before, and so does the lint job, which covers every PHP version. In compact mode the test cells run the PHP syntax check, so a reduced pull request run checks only the PHP versions that keep a cell, and the queue checks the others. `merge_group`, `push`, `schedule` and `workflow_dispatch` runs always use the full matrix.
 
@@ -301,7 +309,7 @@ Fewer cells upload fewer coverage reports. Set `full` where `codecov.yml` waits 
 
 ### Compact CI
 
-`compact-jobs: true` reduces runner appointments while retaining the full PHP/TYPO3 matrix. Each cell runs unit and functional suites as separate processes with distinct coverage and JUnit reports. Functional tests still execute after a unit failure when dependencies installed successfully; the final cell verdict fails on either outcome. One retained cell per PHP also runs that PHP's syntax check; a PHP version without a cell in a [reduced pull request matrix](#pull-request-matrix) gets that check in the merge queue. The first PHP's carrier checks `ext_emconf.php` and `.gitattributes` as before. Matrix exclusions select carriers from the remaining cells; removing every cell for one PHP is rejected.
+`compact-jobs: true` reduces runner appointments while retaining the full PHP/TYPO3 matrix. Each cell runs unit and functional suites as separate processes with distinct coverage and JUnit reports. Functional tests still execute after a unit failure when dependencies installed successfully; the final cell verdict fails on either outcome. One retained cell per PHP also runs that PHP's syntax check; a PHP version without a cell in a [reduced pull request matrix](#pull-request-matrix) gets that check in the merge queue. The first PHP's carrier checks `ext_emconf.php`, `ext_conf_template.txt` and `.gitattributes` (see [Lint](#lint)). Matrix exclusions select carriers from the remaining cells; removing every cell for one PHP is rejected.
 
 The first version supports unit and functional suites enabled with `functional-test-db: sqlite`. CGL and Rector must use the same effective PHP version. Their commands, repository checks and documentation detection share one quality job, with independent outcomes and an explicit final verdict. Custom quality commands must be compatible read-only checks; they now share a checkout. PHPStan retains its separate matrix and PHPUnit resolution, including the unpinned pass. Other optional jobs keep their existing inputs.
 
