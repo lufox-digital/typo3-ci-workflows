@@ -9,8 +9,9 @@
 #   - the E2E_MARIADB_IMAGE default of e2e-provision.sh
 #   - runTests.sh: the version allow-list of each `-d mariadb|mysql|postgres`
 #     case branch (postgres tags carry `-alpine`) and the IMAGE_ALPINE tag
+#     and the address in MIRROR_IMAGE_PREFIX
 #
-# A default must point at the mirror, ghcr.io/netresearch/ci-mirror/. Anything
+# A default must point at the mirror, ghcr.io/lufox-digital/ci-mirror/. Anything
 # else is reported: a default moved back to a throttled source, or one the
 # check did not parse.
 #
@@ -34,9 +35,9 @@ REQUIRED=()
 strip_prefix() {
     local ref="${2}"
     case "${ref}" in
-        ghcr.io/netresearch/ci-mirror/*) REQUIRED+=("${ref#ghcr.io/netresearch/ci-mirror/}") ;;
+        ghcr.io/lufox-digital/ci-mirror/*) REQUIRED+=("${ref#ghcr.io/lufox-digital/ci-mirror/}") ;;
         *)
-            printf '::error::%s: default %s does not point at ghcr.io/netresearch/ci-mirror/\n' "${1}" "${ref:-<empty>}"
+            printf '::error::%s: default %s does not point at ghcr.io/lufox-digital/ci-mirror/\n' "${1}" "${ref:-<empty>}"
             FAILED=1
             ;;
     esac
@@ -80,6 +81,12 @@ for dbms in mariadb mysql postgres; do
         fi
     done
 done
+
+prefix="$(sed -n 's/^MIRROR_IMAGE_PREFIX="\([^"]*\)"$/\1/p' "${RUNTESTS}")"
+if [[ "${prefix}" != ghcr.io/lufox-digital/ci-mirror/ ]]; then
+    printf '::error::%s: MIRROR_IMAGE_PREFIX %s is not ghcr.io/lufox-digital/ci-mirror/\n' "${RUNTESTS}" "${prefix:-<empty>}"
+    FAILED=1
+fi
 
 # shellcheck disable=SC2016 # a literal ${...} in the file is the match target
 alpine="$(sed -n 's/^IMAGE_ALPINE="\${MIRROR_IMAGE_PREFIX}\(alpine:[^"]*\)"$/\1/p' "${RUNTESTS}")"

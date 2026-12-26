@@ -10,7 +10,7 @@
 # Config file: shell variables (sourced). See scripts/repo-configs/*.conf
 #
 # Required variables:
-#   REPO              - GitHub repo (e.g. netresearch/t3x-contexts)
+#   REPO              - GitHub repo (e.g. lufox-digital/t3x-contexts)
 #   BRANCH            - PR branch name
 #   DEFAULT_BRANCH    - Default branch (e.g. main)
 #   PHP_VERSIONS      - JSON array (e.g. '["8.2","8.3","8.4"]')
@@ -24,7 +24,7 @@
 #   RUN_FUNCTIONAL_TESTS  - true/false (default: false)
 #   UPLOAD_COVERAGE       - true/false (default: false)
 #   FUNCTIONAL_TEST_DB    - sqlite/mysql/mariadb/postgres (default: sqlite)
-#   DB_IMAGE              - Docker image for DB (default: ghcr.io/netresearch/ci-mirror/mysql:9.6)
+#   DB_IMAGE              - Docker image for DB (default: ghcr.io/lufox-digital/ci-mirror/mysql:9.6)
 #   PHP_EXTENSIONS        - Comma-separated (default: intl, mbstring, xml)
 #   TYPO3_PACKAGES        - JSON array (default: '["typo3/cms-core"]')
 #   RUN_UNIT_TESTS        - true/false (default: true)
@@ -66,7 +66,7 @@ REMOVE_DEV_DEPS='[]'
 RUN_FUNCTIONAL_TESTS=false
 UPLOAD_COVERAGE=false
 FUNCTIONAL_TEST_DB=sqlite
-DB_IMAGE='ghcr.io/netresearch/ci-mirror/mysql:9.6'
+DB_IMAGE='ghcr.io/lufox-digital/ci-mirror/mysql:9.6'
 PHP_EXTENSIONS='intl, mbstring, xml'
 TYPO3_PACKAGES='["typo3/cms-core"]'
 RUN_UNIT_TESTS=true
@@ -110,7 +110,7 @@ mkdir -p "$OUTPUT_DIR"
 # ──────────────────────────────────────────────────────────────────────
 # Workflow reference base
 # ──────────────────────────────────────────────────────────────────────
-WF_BASE="netresearch/typo3-ci-workflows/.github/workflows"
+WF_BASE="lufox-digital/typo3-ci-workflows/.github/workflows"
 
 # ──────────────────────────────────────────────────────────────────────
 # Helper: build ci.yml 'with' block
@@ -143,7 +143,7 @@ build_ci_with_block() {
     lines+=("        functional-test-db: ${FUNCTIONAL_TEST_DB}")
   fi
 
-  if [[ "$DB_IMAGE" != "ghcr.io/netresearch/ci-mirror/mysql:9.6" ]]; then
+  if [[ "$DB_IMAGE" != "ghcr.io/lufox-digital/ci-mirror/mysql:9.6" ]]; then
     lines+=("        db-image: '${DB_IMAGE}'")
   fi
 
