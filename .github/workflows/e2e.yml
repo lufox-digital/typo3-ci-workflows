@@ -178,7 +178,7 @@ permissions: {}
 env:
   COMPOSER_RETRY: |
     composer_retry() {
-      local attempt status log
+      local attempt status log wait url after
       log=$(mktemp)
       for attempt in 1 2 3; do
         set +e
@@ -199,8 +199,20 @@ env:
           echo "::error::composer $* failed on all 3 attempts (exit $status)"
           return "$status"
         fi
-        echo "::warning::composer $* hit a network error (exit $status, attempt $attempt/3); retrying"
-        sleep $((attempt * 5))
+        wait=$((attempt * 5))
+        # A throttled download needs the time the server names, else a minute.
+        url=$(sed -nE 's/.*"(https?:[^"]+)" file could not be downloaded \(HTTP\/[0-9.]+ 429.*/\1/p' "$log")
+        url=${url%%$'\n'*}
+        if [[ -n "$url" ]]; then
+          wait=$((attempt * 60))
+          after=$(curl -sI --max-time 20 "$url" | tr -d '\r' | sed -nE 's/^retry-after: *([0-9]+)$/\1/Ip') || after=''
+          after=${after%%$'\n'*}
+          if [[ -n "$after" ]]; then
+            wait=$((10#$after < 180 ? 10#$after + 1 : 180))
+          fi
+        fi
+        echo "::warning::composer $* hit a network error (exit $status, attempt $attempt/3); retrying in $wait s"
+        sleep "$wait"
       done
     }
 

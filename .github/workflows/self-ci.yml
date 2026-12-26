@@ -18,7 +18,7 @@ permissions: {}
 env:
   COMPOSER_RETRY: |
     composer_retry() {
-      local attempt status log
+      local attempt status log wait url after
       log=$(mktemp)
       for attempt in 1 2 3; do
         set +e
@@ -39,8 +39,20 @@ env:
           echo "::error::composer $* failed on all 3 attempts (exit $status)"
           return "$status"
         fi
-        echo "::warning::composer $* hit a network error (exit $status, attempt $attempt/3); retrying"
-        sleep $((attempt * 5))
+        wait=$((attempt * 5))
+        # A throttled download needs the time the server names, else a minute.
+        url=$(sed -nE 's/.*"(https?:[^"]+)" file could not be downloaded \(HTTP\/[0-9.]+ 429.*/\1/p' "$log")
+        url=${url%%$'\n'*}
+        if [[ -n "$url" ]]; then
+          wait=$((attempt * 60))
+          after=$(curl -sI --max-time 20 "$url" | tr -d '\r' | sed -nE 's/^retry-after: *([0-9]+)$/\1/Ip') || after=''
+          after=${after%%$'\n'*}
+          if [[ -n "$after" ]]; then
+            wait=$((10#$after < 180 ? 10#$after + 1 : 180))
+          fi
+        fi
+        echo "::warning::composer $* hit a network error (exit $status, attempt $attempt/3); retrying in $wait s"
+        sleep "$wait"
       done
     }
 
@@ -83,6 +95,10 @@ jobs:
         # Runs ci.yml's planner steps against a stand-in gh and expands the
         # jobs' own matrices from the result.
         run: python3 Build/Scripts/check-pull-request-matrix.py .github/workflows/ci.yml
+      - name: Check how composer_retry waits
+        # Runs every copy of the function against a local server that throttles
+        # the first requests, and compares the copies.
+        run: python3 Build/Scripts/check-composer-retry.py .github/workflows
       - name: Check which jobs run on which event
         # The merge queue's push repeats a tested tree. Evaluates the job
         # conditions for that push and for every other event.
