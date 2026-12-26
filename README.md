@@ -160,7 +160,7 @@ A merge queue pushes a tree to the default branch that its `merge_group` run has
 
 In a `merge_group` run, each test and PHPStan job of `ci.yml` and each job of `e2e.yml` first checks that its group is still in the queue. GitHub does not cancel the runs of a group that was dropped, for example after another check failed. Such a job then fails within seconds with "This merge group left the merge queue without being merged", which says nothing about the pull request. A job that has already started its tests is not stopped.
 
-In a repository with a merge queue, a caller of these workflows needs `merge_group:` among its triggers; otherwise the skipped jobs do not run for the merged tree at all. A push run in which every job is skipped ends as `skipped`, which the [release gate](#release-gate) does not accept as success.
+In a repository with a merge queue, a caller of these workflows needs `merge_group:` among its triggers; otherwise the skipped jobs do not run for the merged tree at all. The branch rules must also require these jobs, or an aggregate gate that needs them, for example `All security checks`: a job that fails in the queue without being required does not stop the merge, and the push does not run it again. A push run in which every job is skipped ends as `skipped`, which the [release gate](#release-gate) does not accept as success.
 
 ### CI image mirror
 
