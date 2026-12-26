@@ -183,6 +183,13 @@ on:
           Nonempty requires enabled functional tests with a SQLite primary.
         type: string
         default: '[]'
+      image-processor:
+        description: >-
+          Install GraphicsMagick before the functional tests and set
+          CI_IMAGE_PROCESSOR=true, so that a test which needs the program can
+          fail instead of skipping. A GitHub runner has no image processor.
+        type: boolean
+        default: false
       db-image:
         # Our copy of the Docker official image on GHCR (ci-mirror.yml): same
         # image and tag as Docker Hub's mysql, without the anonymous limits of
@@ -2022,6 +2029,16 @@ jobs:
           eval "$COMPOSER_INSTALL_CELL"
           composer_install_cell
 
+      - name: Install GraphicsMagick
+        if: ${{ inputs.image-processor }}
+        run: &ci-image-processor |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo timeout 300 apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends graphicsmagick > /dev/null
+          test -x /usr/bin/gm
+          gm version | sed -n 1p
+          echo "CI_IMAGE_PROCESSOR=true" >> "$GITHUB_ENV"
+
       - name: Run functional tests
         env:
           FUNCTIONAL_TEST_COMMAND: ${{ inputs.functional-test-command }}
@@ -2184,6 +2201,10 @@ jobs:
           eval "$COMPOSER_RETRY"
           eval "$COMPOSER_INSTALL_CELL"
           composer_install_cell
+
+      - name: Install GraphicsMagick
+        if: ${{ inputs.image-processor }}
+        run: *ci-image-processor
 
       - name: Run functional tests
         env:
@@ -2601,6 +2622,10 @@ jobs:
             echo "::error::No unit test script found. This job would report success without running anything. Add ci:test:php:unit to composer scripts, pass unit-test-command, or set run-unit-tests: false if this extension has none."
             exit 1
           fi
+
+      - name: Install GraphicsMagick
+        if: ${{ !cancelled() && inputs.image-processor && inputs.run-functional-tests && steps.install.outcome == 'success' }}
+        run: *ci-image-processor
 
       # Runs after a unit failure too: the two suites answer different
       # questions about the same resolution.
@@ -3031,6 +3056,9 @@ jobs:
           files: junit-unit.xml
           flags: unit
           fail_ci_if_error: false
+      - name: Install GraphicsMagick
+        if: ${{ !cancelled() && inputs.image-processor && steps.install.outcome == 'success' }}
+        run: *ci-image-processor
       - name: Run functional tests
         id: functional
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
