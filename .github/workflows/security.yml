@@ -235,7 +235,7 @@ jobs:
         # verifies the content against that id.
         env:
           # renovate: datasource=git-refs depName=https://github.com/semgrep/semgrep-rules currentValue=release
-          SEMGREP_RULES_SHA: 2fc50a25e019418af75a87b7ec026f6e9f4e3257
+          SEMGREP_RULES_SHA: 8e3789bcfc99d0a602e2a3537819476adeeca843
           # renovate: datasource=git-refs depName=https://github.com/trailofbits/semgrep-rules currentValue=main
           TRAILOFBITS_RULES_SHA: 31390b3a99c04c81522d1b37c8d1900aa2dd4094
           RULES_DIGEST: 725482bbbcd8439ab473c0139bd114ef92658bada2243dc779e505518e0a14a0
