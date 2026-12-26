@@ -21,7 +21,7 @@ from workflow_expressions import load_workflow
 STUBS = r"""
 composer() {
   local code
-  code=$(curl -s -o /dev/null -w '%{http_code}' "$URL")
+  code=$(curl -gs -o /dev/null -w '%{http_code}' "$URL")
   if [[ "$code" == 200 ]]; then echo installed; return 0; fi
   echo "    Failed to download demo/demo from dist: The \"$URL\" file could not be downloaded (HTTP/2 $code )"
   return 100
@@ -33,6 +33,7 @@ sleep() { printf '%s\n' "$1" >> "$SLEEPS"; }
 class Server(BaseHTTPRequestHandler):
     answers: list[tuple[int, str | None]] = []
     retry_after: str | None = None
+    lookups = 0
 
     def do_GET(self):
         status, Server.retry_after = Server.answers.pop(0)
@@ -40,6 +41,7 @@ class Server(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_HEAD(self):
+        Server.lookups += 1
         self.send_response(429)
         if Server.retry_after is not None:
             self.send_header("Retry-After", Server.retry_after)
@@ -67,6 +69,8 @@ def main() -> int:
         "429 without a header": ([busy, busy, ok], 0, ["60", "120"]),
         "429 with Retry-After": ([(429, "42"), ok], 0, ["43"]),
         "Retry-After with a leading zero": ([(429, "08"), ok], 0, ["9"]),
+        "Retry-After of zero": ([(429, "0"), ok], 0, ["1"]),
+        "Retry-After beyond an integer": ([(429, "9223372036854775808"), ok], 0, ["60"]),
         "Retry-After above the limit": ([(429, "3600"), ok], 0, ["180"]),
         "Retry-After as a date": ([(429, "Sat, 26 Dec 2026 01:00:00 GMT"), ok], 0, ["60"]),
         "429 three times": ([busy, busy, busy], 100, ["60", "120"]),
@@ -76,13 +80,15 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as temporary:
             log = Path(temporary, "sleeps")
             log.touch()
-            Server.answers = list(answers)
+            Server.answers, Server.lookups = list(answers), 0
             env = {"PATH": os.environ["PATH"], "SLEEPS": str(log), "NO_PROXY": "*",
-                   "URL": f"http://127.0.0.1:{server.server_port}/demo.zip"}
+                   "URL": f"http://127.0.0.1:{server.server_port}/demo[1-3].zip"}
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", STUBS + function + "composer_retry install"],
                                     env=env, text=True, capture_output=True, timeout=60, check=False)
             assert result.returncode == status, f"{label}: exit {result.returncode}: {result.stdout}{result.stderr}"
             assert log.read_text().split() == sleeps, f"{label}: slept {log.read_text().split()}, expected {sleeps}"
+            throttled = sum(code == 429 for code, _ in answers[:2])
+            assert Server.lookups == throttled, f"{label}: {Server.lookups} HEAD requests for {throttled} throttled downloads"
             assert not Server.answers, f"{label}: {len(Server.answers)} answers were not requested"
     print(f"composer_retry: {len(copies)} equal copies, {len(cases)} cases passed.")
     return 0

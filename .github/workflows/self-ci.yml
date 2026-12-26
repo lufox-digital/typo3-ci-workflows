@@ -45,10 +45,10 @@ env:
         url=${url%%$'\n'*}
         if [[ -n "$url" ]]; then
           wait=$((attempt * 60))
-          after=$(curl -sI --max-time 20 "$url" | tr -d '\r' | sed -nE 's/^retry-after: *([0-9]+)$/\1/Ip') || after=''
+          after=$(curl -gsI --max-time 20 "$url" | tr -d '\r' | sed -nE 's/^retry-after: *0*([0-9]{1,9})$/\1/Ip') || after=''
           after=${after%%$'\n'*}
           if [[ -n "$after" ]]; then
-            wait=$((10#$after < 180 ? 10#$after + 1 : 180))
+            wait=$((after < 180 ? after + 1 : 180))
           fi
         fi
         echo "::warning::composer $* hit a network error (exit $status, attempt $attempt/3); retrying in $wait s"
