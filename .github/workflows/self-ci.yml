@@ -499,6 +499,7 @@ jobs:
           shellcheck -x Build/Scripts/check-runner-network-cleanup.sh
           shellcheck -x Build/Scripts/check-runner-git-mount.sh
           shellcheck -x Build/Scripts/check-empty-suite-fails.sh
+          shellcheck -x Build/Scripts/check-image-processor.sh
           shellcheck -x Build/Scripts/check-e2e-provision-config.sh
           shellcheck -x Build/Scripts/check-e2e-provision-probe.sh
           shellcheck -x Build/Scripts/check-wait-for-abort.sh
@@ -601,6 +602,11 @@ jobs:
         # bash with an empty script list and asserts a non-zero exit, rather
         # than grepping for `exit 1` — text can sit in a branch nothing reaches.
         run: bash Build/Scripts/check-empty-suite-fails.sh .github/workflows/ci.yml
+
+      - name: Check the image processor step
+        # Every job with functional tests has it, and it announces the program
+        # only when the program is there.
+        run: bash Build/Scripts/check-image-processor.sh .github/workflows/ci.yml
 
       - name: Check the PHP server backtrace prints each frame once
         # gdb prints frame #0 when it loads a core and again as the first line

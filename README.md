@@ -232,6 +232,7 @@ jobs:
 | `run-acceptance-tests` | boolean | `false` | Run PHPUnit acceptance tests |
 | `functional-test-db` | string | `sqlite` | Database: `sqlite`, `mysql`, `mariadb`, `postgres` |
 | `functional-db-matrix` | string | `'[]'` | Additional explicit server functional cells `{php,typo3,db,image}`, up to 256 unique rows. Nonempty requires enabled functional tests with a SQLite primary. Empty preserves the original matrix. |
+| `image-processor` | boolean | `false` | Install GraphicsMagick before the functional tests and set `CI_IMAGE_PROCESSOR=true`. See [Tests that need an image processor](#tests-that-need-an-image-processor). |
 | `db-image` | string | `ghcr.io/lufox-digital/ci-mirror/mysql:9.6` | Docker image for database service. The default comes from our [mirror](#ci-image-mirror) of the Docker official images on GHCR. A bare name such as `mariadb:11.4` pulls anonymously from Docker Hub, whose pull limit can fail the job before a test runs |
 | `upload-coverage` | boolean | `false` | Upload coverage to Codecov, under the flags `unit`, `functional` and `acceptance`. Custom `*-test-command` overrides run unchanged and must write `coverage-unit.xml` / `coverage-functional.xml` / `coverage-acceptance.xml` themselves — the upload uses `fail_ci_if_error: false`, so a missing report passes silently. |
 | `functional-coverage-php-versions` | string | `''` | Compact mode only: JSON array of retained PHP versions that collect functional coverage across their TYPO3 cells. Empty inherits `upload-coverage`; `[]` disables functional coverage while the full suite still runs. A nonempty array requires `upload-coverage: true`. Unit coverage is unchanged. |
@@ -398,6 +399,33 @@ Both inputs default off. Set `compact-jobs: false` to restore the old job graph 
 >
 > Check for it: `composer ci:test:php:unit -- --filter NoSuchTest` should report no tests. If it runs the whole suite, the flags are being swallowed and your coverage has never been uploaded.
 > A PHPUnit config also needs a `<source>` block, or PHPUnit answers with `No filter is configured, code coverage will not be processed` and writes nothing.
+
+### Tests that need an image processor
+
+A GitHub runner has neither GraphicsMagick nor ImageMagick, and the container of
+`runTests.sh` has. A functional test that skips without the program is green in both
+places and never runs in CI. Turn the program on in the caller:
+
+```yaml
+      run-functional-tests: true
+      image-processor: true
+```
+
+The jobs that run functional tests then install GraphicsMagick to `/usr/bin/gm` and
+set `CI_IMAGE_PROCESSOR=true`. Let the guard of the test read it, so that a missing
+program fails the job:
+
+```php
+if (!is_executable('/usr/bin/gm')) {
+    if (getenv('CI_IMAGE_PROCESSOR') === 'true') {
+        self::fail('This job promises an image processor, and /usr/bin/gm is missing.');
+    }
+    self::markTestSkipped('GraphicsMagick is not installed.');
+}
+```
+
+The input is for `ci.yml` alone. The coverage run of `extended-testing.yml` has no
+image processor.
 
 ### PHPStan and the PHPUnit cap
 
