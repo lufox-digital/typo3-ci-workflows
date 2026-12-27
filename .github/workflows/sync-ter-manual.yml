@@ -1,0 +1,84 @@
+name: Sync TER manual link
+
+# Sets the "External manual" field of a TER listing without a release. TER keeps
+# the stored value until somebody writes the field, and a release writes it only
+# with the manual-url input of publish-to-ter.yml.
+
+on:
+  workflow_call:
+    inputs:
+      extension-key:
+        description: Extension key of the TER listing
+        required: true
+        type: string
+      manual-url:
+        description: Address for the "External manual" field, starting with https://
+        required: true
+        type: string
+    secrets:
+      TYPO3_TER_ACCESS_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  sync:
+    name: Sync TER manual link
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      KEY: ${{ inputs.extension-key }}
+      MANUAL: ${{ inputs.manual-url }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Check trigger and inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+          # An explicitly mapped secret counts as present even when it is empty.
+          TER_TOKEN: ${{ secrets.TYPO3_TER_ACCESS_TOKEN }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$EVENT" == workflow_dispatch ]] || fail "Start this workflow by hand (workflow_dispatch), not by $EVENT."
+          [[ "$REF" == "$DEFAULT_REF" ]] || fail "Start this workflow on the default branch, not on $REF."
+          [[ "$KEY" =~ ^[a-z0-9_]+$ ]] || fail "extension-key is not a valid extension key."
+          [[ "$MANUAL" =~ ^https://[^[:space:]]+$ ]] || fail "manual-url must start with https:// and contain no whitespace."
+          [[ -n "$TER_TOKEN" ]] || fail "The TYPO3_TER_ACCESS_TOKEN secret is empty or not set for this repository."
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          extensions: intl, mbstring, json, zip, curl
+          tools: composer:v2
+
+      - name: Install tailor
+        run: composer global require typo3/tailor:^1 --prefer-dist --no-progress --no-plugins --no-scripts
+
+      - name: Set the external manual
+        env:
+          TYPO3_API_TOKEN: ${{ secrets.TYPO3_TER_ACCESS_TOKEN }}
+        # tailor sends only the options it is given, so TER keeps every other field.
+        run: php ~/.composer/vendor/bin/tailor ter:update --manual="$MANUAL" "$KEY"
+
+      - name: Read the field back
+        run: |
+          set -euo pipefail
+          for ATTEMPT in 1 2 3 4 5; do
+            STORED=$(curl -fsS --max-time 30 "https://extensions.typo3.org/api/v1/extension/$KEY" | jq -er '.[0].meta.external_manual') || STORED=''
+            if [[ "$STORED" == "$MANUAL" ]]; then
+              echo "TER lists $STORED as external manual of $KEY."
+              exit 0
+            fi
+            echo "Attempt $ATTEMPT of 5: TER answers '$STORED'."
+            [[ "$ATTEMPT" -eq 5 ]] || sleep 15
+          done
+          echo "::error::TER does not list $MANUAL as external manual of $KEY."
+          exit 1
