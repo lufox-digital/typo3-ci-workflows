@@ -1182,6 +1182,8 @@ This workflow defaults to preserving whatever TER currently has for `external_ma
 
 Set the "External manual" field of a TER listing without a release, for example after the repository moved. The workflow writes no other field. At the end it reads the field back through the TER API and fails when the value differs. It runs only when started by hand on the default branch.
 
+Do not use it for an extension whose manual is on docs.typo3.org: an empty field lets TER link there by itself, and a written address replaces that link. To get the automatic link back, clear the field in the edit form of the extension on extensions.typo3.org.
+
 ### Minimal caller
 
 ```yaml
