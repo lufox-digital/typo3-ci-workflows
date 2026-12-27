@@ -140,6 +140,7 @@ gh api repos/lufox-digital/REPO/hooks --method POST \
 | [`release.yml`](#release) | Enterprise release pipeline (archive, SBOM, cosign, attestation) | tag push |
 | [`release-gate.yml`](#release-gate) | Block a release until named workflows succeeded for the released commit | `workflow_call` (first job of a release workflow) |
 | [`publish-to-ter.yml`](#publish-to-ter) | Publish extension to TYPO3 TER | tag push |
+| [`sync-ter-manual.yml`](#sync-ter-manual-link) | Set the "External manual" field in TER without a release | `workflow_dispatch` |
 
 ### Repository Hygiene
 
@@ -1174,6 +1175,45 @@ TER surfaces a prominent "Extension Manual" button on every listing. If `externa
 Most TYPO3 extensions that ship a `Documentation/` directory and are listed on Packagist get automatic docs.typo3.org publishing, and the auto-link delivers users to nicely rendered manuals. Writing the GitHub repo URL into `external_manual` would point readers at raw PHP source instead — worse UX, and not what most consumers want.
 
 This workflow defaults to preserving whatever TER currently has for `external_manual` (typically empty for auto-publishing extensions). Only set `manual-url` explicitly if your extension does NOT use docs.typo3.org auto-publish.
+
+---
+
+## Sync TER manual link
+
+Set the "External manual" field of a TER listing without a release, for example after the repository moved. The workflow writes no other field. At the end it reads the field back through the TER API and fails when the value differs. It runs only when started by hand on the default branch.
+
+### Minimal caller
+
+```yaml
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sync:
+    uses: lufox-digital/typo3-ci-workflows/.github/workflows/sync-ter-manual.yml@main
+    permissions:
+      contents: read
+    with:
+      extension-key: my_extension
+      manual-url: https://github.com/lufox-digital/t3x-my-extension/blob/main/README.md
+    secrets:
+      TYPO3_TER_ACCESS_TOKEN: ${{ secrets.TYPO3_TER_ACCESS_TOKEN }}
+```
+
+### Inputs
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `extension-key` | string | _required_ | Extension key of the TER listing |
+| `manual-url` | string | _required_ | Address for the field, starting with `https://` |
+
+### Secrets
+
+| Secret | Required | Description |
+|--------|----------|-------------|
+| `TYPO3_TER_ACCESS_TOKEN` | Yes | TER API access token |
 
 ---
 
