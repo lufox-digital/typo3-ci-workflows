@@ -922,6 +922,16 @@ jobs:
 
 Every named workflow must run for the released commit: for a tag on `main`, a workflow triggered by pushes to `main` has run for it, and one triggered by the tag push runs alongside the release. The calling workflow itself cannot be named — it would wait for itself.
 
+A later push to `main` must not cancel the run that the gate waits for. With `cancel-in-progress: true` and a group that holds only the branch, the next merge cancels it, and the gate stops the release although no check failed. Give each commit on `main` a group of its own in every named workflow:
+
+```yaml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
+```
+
+If a run was cancelled, re-run it with `gh run rerun <run-id> --failed`. When it is green, re-run the failed jobs of the release workflow.
+
 ### Inputs
 
 | Input | Type | Required | Default | Description |

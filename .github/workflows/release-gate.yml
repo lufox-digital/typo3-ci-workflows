@@ -47,6 +47,13 @@ name: Release gate
 # Every named workflow must actually run for the released commit — for a tag
 # on `main`, a workflow triggered by pushes to `main` has run for it, and one
 # triggered by the tag push runs alongside the release.
+#
+# A later push to `main` must not cancel that run. Give each commit a
+# concurrency group of its own in the named workflows:
+#
+#   concurrency:
+#     group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+#     cancel-in-progress: true
 
 on:
   workflow_call:
@@ -195,6 +202,9 @@ jobs:
 
               if [[ "$CONCLUSION" != 'success' ]]; then
                 echo "::error::${wf} concluded '${CONCLUSION}' for ${SHA}: ${URL}"
+                if [[ "$CONCLUSION" == 'cancelled' ]]; then
+                  echo "::notice::A newer run in the same concurrency group may have cancelled it. Run 'gh run rerun ${URL##*/} --failed', wait until it is green, and then re-run this release workflow."
+                fi
                 echo "| \`${wf}\` | ${CONCLUSION} | ${URL} |" >> "$GITHUB_STEP_SUMMARY"
                 exit 1
               fi
