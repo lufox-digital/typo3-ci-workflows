@@ -29,10 +29,11 @@ on:
       playwright-install-timeout-minutes:
         description: >-
           Wall-clock bound for one `playwright install` attempt (default mode
-          only). The step makes two attempts, so the install can cost at most
-          twice this. Kept well under the job timeout on purpose: a stalled
-          browser download used to consume the whole job budget and surface as
-          a cancelled job rather than a failed download.
+          only). The step makes two attempts and waits as long again for a
+          package installation that the first one left running, so the install
+          can cost at most three times this. Kept well under the job timeout on
+          purpose: a stalled browser download used to consume the whole job
+          budget and surface as a cancelled job rather than a failed download.
         type: number
         default: 5
       # Path gating
@@ -773,6 +774,14 @@ jobs:
               exit "$status"
             fi
             echo "::warning::playwright install attempt ${attempt} failed (${reason}); retrying once"
+
+            # The timeout ends npx only. The apt-get that --with-deps started
+            # through sudo keeps running and holds its locks, so a retry at
+            # once fails with "Could not get lock". Let it finish: the retry
+            # then finds the packages. The bracket keeps pgrep from matching
+            # the command line of this loop.
+            timeout "${ATTEMPT_TIMEOUT_MINUTES}m" bash -c 'while pgrep -f "[a]pt-get" > /dev/null; do sleep 2; done' \
+              || echo "::warning::apt-get still runs after another ${ATTEMPT_TIMEOUT_MINUTES}m"
           done
 
       - name: Start PHP server
