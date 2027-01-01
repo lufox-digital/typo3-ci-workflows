@@ -71,7 +71,9 @@ on:
         type: string
         default: ''
       timeout-minutes:
-        description: How long to wait for the named workflows to finish. Positive integer.
+        description: >-
+          How long to wait for the named workflows to finish. Positive integer,
+          at most 355: the job ends after 360 minutes, without a message.
         required: false
         type: number
         default: 120
@@ -94,7 +96,9 @@ jobs:
   gate:
     name: Required workflows succeeded
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # Above every wait that the step accepts: a job that reaches its limit is
+    # cancelled before the step can say what it waited for.
+    timeout-minutes: 360
     permissions:
       actions: read
       contents: read
@@ -130,6 +134,10 @@ jobs:
               exit 1
             fi
           done
+          if (( TIMEOUT_MINUTES > 355 )); then
+            echo "::error::timeout-minutes is $TIMEOUT_MINUTES and can be at most 355: the job ends after 360 minutes."
+            exit 1
+          fi
           if ! [[ "$POLL_INTERVAL" =~ ^[0-9]+(\.[0-9]+)?$ ]] || [[ "$POLL_INTERVAL" =~ ^0+(\.0+)?$ ]]; then
             echo "::error::poll-interval-seconds must be a positive number, got '${POLL_INTERVAL}'."
             exit 1
@@ -218,12 +226,16 @@ jobs:
               break
             fi
 
-            if (( $(date +%s) >= DEADLINE )); then
+            LEFT=$(( DEADLINE - $(date +%s) ))
+            if (( LEFT <= 0 )); then
               echo "::error::Timed out after ${TIMEOUT_MINUTES} minutes waiting for the required workflows."
               exit 1
             fi
 
-            sleep "$POLL_INTERVAL"
+            # A long interval must not carry the last poll behind the deadline.
+            WAIT="$POLL_INTERVAL"
+            (( 10#${POLL_INTERVAL%%.*} < LEFT )) || WAIT="$LEFT"
+            sleep "$WAIT"
           done
 
           echo "::notice::All required workflows succeeded for ${SHA}."

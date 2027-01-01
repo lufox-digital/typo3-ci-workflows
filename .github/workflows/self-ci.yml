@@ -509,6 +509,7 @@ jobs:
           shellcheck -x Build/Scripts/check-release-publication-status.sh
           shellcheck -x Build/Scripts/check-release-latest.sh
           shellcheck -x Build/Scripts/check-packagist-wait.sh
+          shellcheck -x Build/Scripts/check-release-gate.sh
           shellcheck -x Build/Scripts/check-forbidden-licenses.sh
           shellcheck -x Build/Scripts/check-opengrep-severity.sh
           shellcheck -x Build/Scripts/check-opengrep-exec-use.sh
@@ -640,6 +641,11 @@ jobs:
         # job was cancelled before the loop could print its error. This runs
         # the step's own bash with a clock of its own.
         run: bash Build/Scripts/check-packagist-wait.sh .github/workflows/publish-to-packagist.yml
+
+      - name: Check the release gate ends with a message
+        # GitHub cancels a job at its limit without an error, so that limit has
+        # to be above every wait that the gate accepts.
+        run: bash Build/Scripts/check-release-gate.sh .github/workflows/release-gate.yml
 
       - name: Check only the highest version becomes the Latest release
         # GitHub made every new release Latest, so a maintenance release of an
