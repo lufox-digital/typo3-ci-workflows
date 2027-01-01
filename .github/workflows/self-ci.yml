@@ -508,6 +508,7 @@ jobs:
           shellcheck -x Build/Scripts/check-matrix-cell-lock.sh
           shellcheck -x Build/Scripts/check-release-publication-status.sh
           shellcheck -x Build/Scripts/check-release-latest.sh
+          shellcheck -x Build/Scripts/check-packagist-wait.sh
           shellcheck -x Build/Scripts/check-forbidden-licenses.sh
           shellcheck -x Build/Scripts/check-opengrep-severity.sh
           shellcheck -x Build/Scripts/check-opengrep-exec-use.sh
@@ -633,6 +634,12 @@ jobs:
         # upload assets to a published (immutable) release, and it must
         # rewrite the publication status section instead of adding a second.
         run: bash Build/Scripts/check-release-publication-status.sh .github/workflows/release-typo3-extension.yml
+
+      - name: Check the wait for Packagist ends with a message
+        # The job limit and the limit of the loop came from one input, so the
+        # job was cancelled before the loop could print its error. This runs
+        # the step's own bash with a clock of its own.
+        run: bash Build/Scripts/check-packagist-wait.sh .github/workflows/publish-to-packagist.yml
 
       - name: Check only the highest version becomes the Latest release
         # GitHub made every new release Latest, so a maintenance release of an
