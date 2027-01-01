@@ -140,7 +140,9 @@ jobs:
               echo "::error::Timed out waiting for Packagist to list $VERSION. The last answer of $URL was modified: ${MODIFIED:-unknown}"
               exit 1
             fi
-            WAIT=$(( POLL_INTERVAL < LEFT ? POLL_INTERVAL : LEFT ))
+            # The interval can be a fraction, which bash cannot compare.
+            WAIT="$POLL_INTERVAL"
+            (( 10#${POLL_INTERVAL%%.*} < LEFT )) || WAIT="$LEFT"
             echo "Attempt $ATTEMPT: version not yet visible, retrying in ${WAIT}s"
             sleep "$WAIT"
           done

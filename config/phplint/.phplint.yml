@@ -3,7 +3,8 @@
 # Copy it to Build/.phplint.yml and run it from the repository root:
 #   phplint lint --configuration Build/.phplint.yml
 # phplint 9.8 needs the command name "lint"; without it, it checks nothing
-# and ends with success.
+# and ends with success. Leave PLINT_MODE unset: with "legacy", phplint 9.8
+# reads "lint" as a path.
 # path, cache-dir and exclude are relative to the directory phplint runs in.
 #
 # Adjust .Build if composer.json sets another vendor-dir. Each exclude is a

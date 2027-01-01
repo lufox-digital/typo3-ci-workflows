@@ -47,7 +47,7 @@ cat "${CLOCK}"
 STUB
 cat > "${TMP}/bin/sleep" << 'STUB'
 #!/usr/bin/env bash
-echo $(( $(cat "${CLOCK}") + ${1} )) > "${CLOCK}"
+echo $(( $(cat "${CLOCK}") + ${1%%.*} )) > "${CLOCK}"
 STUB
 # The version is listed from LISTED_AT on; each call takes one second.
 cat > "${TMP}/bin/curl" << 'STUB'
@@ -113,6 +113,8 @@ run 999999 27 46 300
 check 'also with a long time between two polls' yes "$(in_time 46)"
 run 999999 10 29 1800
 check 'and with one that is longer than the wait' yes "$(in_time 29)"
+run 3 10 29 0.5
+check 'a fraction of a second between two polls works' '0 1' "${RC} $(says 'retrying in 0.5s' | sed 's/^[1-9].*/1/')"
 ANSWER=none; export ANSWER
 run 0
 unset ANSWER
