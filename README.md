@@ -1597,7 +1597,7 @@ Two more templates for files every extension keeps:
 | Template | Copy to | Content |
 |---|---|---|
 | `config/editorconfig/.editorconfig` | `.editorconfig` | UTF-8, LF, final newline, no trailing whitespace, 4 spaces; 2 spaces for JSON, YAML and XLIFF (`*.xlf`, `*.xliff`); tabs in a `Makefile`; trailing whitespace kept in Markdown. The `[*]` section is what all 17 extensions in the org with an `.editorconfig` set. |
-| `config/phplint/.phplint.yml` | `Build/.phplint.yml` | `overtrue/phplint` 9.6.2 or later over the repository root, excluding the top-level `.Build/` and `vendor/`, with the cache in `.Build/.phplint.cache`. Run it from the repository root as `phplint --configuration Build/.phplint.yml`. |
+| `config/phplint/.phplint.yml` | `Build/.phplint.yml` | `overtrue/phplint` 9.6.2 or later over the repository root, excluding the top-level `.Build/` and `vendor/`, with `cache-adapter: never`, because phplint 9.8.4 stops when a cache is on and PHP has no extension APCu. phplint up to 9.7 ignores this key and writes its cache to `.Build/.phplint.cache`. Run it from the repository root as `phplint lint --configuration Build/.phplint.yml`; phplint 9.8 needs the command name `lint`. |
 
 Two details of the phplint template matter when you compare it with an older copy:
 
