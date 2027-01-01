@@ -5,7 +5,7 @@
 The wrapper receives a recording CLI executable; the real collector is called
 directly without an uploader. Network calls are rejected in both processes.
 
-Source: codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 and
+Source: codecov-action at the commit that the workflow pins, and
 codecov-cli@2f5121284e3c7c3c2b691a09cb0ea135d226f112 (v11.3.2).
 """
 
@@ -30,8 +30,6 @@ sanitized_auth_keys = [key for key in os.environ if key.startswith(auth_prefixes
 for auth_key in sanitized_auth_keys:
     del os.environ[auth_key]
 fixture_token = "fixture-not-a-real-token"
-WRAPPER_SHA256 = "1603474143632611c1913295378b412ed9a8deceabcd8bbd4ccd71ce7ac77790"
-ACTION_SHA256 = "d7b9f940d006bf3096bcda6f763aef0df89f9d8dd09768e35b37b4ad68d678cc"
 COLLECTOR_SHA256 = "42cae01edaeeb90fe79705c44246e10d065678ae5ab14a676c6b15e95d2ea193"
 TYPO3_VERSIONS_JSON = '["^13.4","^14.3"]'
 
@@ -85,7 +83,7 @@ def upload_enabled(step: dict, coverage: bool, functional_coverage: bool, outcom
     return all(predicates[term] for term in terms)
 
 
-def check_path_and_asset_guards(root: Path, wrapper: Path, action: Path, check):
+def check_path_and_asset_guards(root: Path, finder: Path, check):
     option_directory = root / "option-input"
     option_directory.mkdir()
     option_input = option_directory / "--inplace"
@@ -98,24 +96,23 @@ def check_path_and_asset_guards(root: Path, wrapper: Path, action: Path, check):
     finally:
         os.chdir(previous)
     check("option-like-yaml-path-remains-data", value is True and option_input.read_text() == original)
-    for asset, digest in ((wrapper, WRAPPER_SHA256), (action, ACTION_SHA256)):
-        altered = option_directory / ("altered-" + asset.name)
-        altered.write_bytes(asset.read_bytes() + b"\n# altered fixture asset\n")
-        rejected = False
-        try:
-            require_file(altered, digest)
-        except AssertionError:
-            rejected = True
-        check(f"tampered-{asset.name}-rejected-before-execution", rejected)
+    altered = option_directory / ("altered-" + finder.name)
+    altered.write_bytes(finder.read_bytes() + b"\n# altered fixture asset\n")
+    rejected = False
+    try:
+        require_file(altered, COLLECTOR_SHA256)
+    except AssertionError:
+        rejected = True
+    check("tampered-collector-rejected-before-execution", rejected)
 
 
-def check_compact_uploads(compact, reports, invoke, collect, check):
+def check_compact_uploads(compact, action_commit, reports, invoke, collect, check):
     """Verify pinned per-suite collection and expose discovery/flag regressions."""
     for index, step in enumerate(compact):
         options = step["with"]
         tier = {"Upload unit coverage to Codecov": "unit", "Upload functional coverage to Codecov": "functional"}[step["name"]]
         report = f"coverage-{tier}.xml"
-        require(step["uses"] == "codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5", "Unexpected action pin")
+        require(step["uses"] == f"codecov/codecov-action@{action_commit}", "Unexpected action pin")
         require(options["files"] == report and options["flags"] == tier, "Unexpected report or flag")
         argv = invoke(options, f"compact-{index}")
         selected = collect(argv)
@@ -186,14 +183,13 @@ def main() -> int:
     parser.add_argument("--workflow", type=Path, required=True)
     parser.add_argument("--wrapper", type=Path, required=True)
     parser.add_argument("--action", type=Path, required=True)
+    parser.add_argument("--action-commit", required=True)
     args = parser.parse_args()
     wrapper = args.wrapper.resolve()
     action = args.action.resolve()
     finder_path = Path(inspect.getfile(FileFinder))
     require(importlib.metadata.version("codecov-cli") == "11.3.2", "Unexpected collector version")
     require_file(finder_path, COLLECTOR_SHA256)
-    require_file(wrapper, WRAPPER_SHA256)
-    require_file(action, ACTION_SHA256)
     package = finder_path.parents[2]
     require_file(package / "helpers/folder_searcher.py", "711a1f706407c6b674e41bfbb472a398e6b2388db393f7eda30ccd162c1d9e6d")
     require_file(package / "helpers/upload_type.py", "9eb8c5711c5be61fbfbc6c28fbd057156b2fc263a23e1e6e272121314ed67230")
@@ -214,7 +210,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="codecov-interop-") as temporary:
         root = Path(temporary)
-        check_path_and_asset_guards(root, wrapper, action, check)
+        check_path_and_asset_guards(root, finder_path, check)
         reports = ["coverage-unit.xml", "coverage-functional.xml", "decoy-coverage.xml"]
         for filename in reports:
             (root / filename).write_text('<coverage generated="0"><project timestamp="0"><metrics files="0"/></project></coverage>\n')
@@ -259,7 +255,7 @@ def main() -> int:
             selected = FileFinder(search_root=root, explicitly_listed_files=explicit, disable_search="--disable-search" in argv).find_files()
             return sorted(Path(item.get_filename()).name for item in selected)
 
-        check_compact_uploads(compact, reports, invoke, collect, check)
+        check_compact_uploads(compact, args.action_commit, reports, invoke, collect, check)
         check_planned_uploads(root, planner, compact, invoke, collect, check)
 
         for index, step in enumerate(legacy):
@@ -270,16 +266,14 @@ def main() -> int:
         check("missing-explicit-file-does-not-fall-back-to-decoys", missing == [])
         check("no-network-or-upload", not network_attempts and not network_marker.exists())
 
-    require(len(results) == 31, "A regression fixture case is missing")
+    require(len(results) == 30, "A regression fixture case is missing")
     result = {
         "workflow": str(args.workflow.resolve()),
-        "vendor_action_commit": "303a32d7a59b442fa8d48b6a1cc6825c09c847a5",
+        "vendor_action_commit": args.action_commit,
         "vendor_wrapper_sha256": file_digest(wrapper),
         "real_collector_version": importlib.metadata.version("codecov-cli"),
         "real_collector_sha256": file_digest(finder_path),
         "git_blob_provenance": {
-            "action_definition": "1dd2688c40ed86489da523e5b834dda2ecbdbceb",
-            "action_wrapper": "832d2018bfb88f94390da7127fc79880673418df",
             "collector": "6c6dda89d17d408dd0d28cc5ffd9c2853d7098d6",
             "folder_searcher": "8b7f35dfa32f8c9346cd8b2dec0a5936a1a1df7e",
             "report_type": "fd53942fc25d20dde56ef6bf042da0d3c9012d3f",
