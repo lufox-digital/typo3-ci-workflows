@@ -19,10 +19,21 @@ on:
         type: string
         default: ''
       timeout-minutes:
-        description: Max minutes to wait for Packagist to list the version
+        description: |
+          Max minutes to poll Packagist for the version. When they are over,
+          the job waits 16 minutes and tries once more before it fails.
         required: false
         type: number
         default: 10
+      job-timeout-minutes:
+        description: |
+          Hard upper bound on the job: at least `timeout-minutes` plus 19, for
+          the 16 minutes before the last try and for the setup. The job fails
+          at once with a lower value, because a job that reaches its limit is
+          cancelled without a message.
+        required: false
+        type: number
+        default: 60
       poll-interval-seconds:
         description: Seconds between polls
         required: false
@@ -52,7 +63,7 @@ jobs:
   verify:
     name: Verify Packagist
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.timeout-minutes }}
+    timeout-minutes: ${{ inputs.job-timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -93,24 +104,45 @@ jobs:
           PACKAGE: ${{ inputs.package-name }}
           VERSION: ${{ steps.version.outputs.version }}
           TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+          JOB_TIMEOUT_MINUTES: ${{ inputs.job-timeout-minutes }}
           POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
         run: |
           URL="https://repo.packagist.org/p2/${PACKAGE}.json"
-          DEADLINE=$(( $(date +%s) + TIMEOUT_MINUTES * 60 ))
+          # The CDN in front of Packagist may serve a copy for 15 minutes
+          # (cache-control: max-age=900). Each poll can fetch a copy from before
+          # the release, so the last try comes that long after the last poll.
+          CACHE_MINUTES=16
+          NEEDED=$(( TIMEOUT_MINUTES + CACHE_MINUTES + 3 ))
+          if (( JOB_TIMEOUT_MINUTES < NEEDED )); then
+            echo "::error::job-timeout-minutes is $JOB_TIMEOUT_MINUTES and has to be at least $NEEDED: the job would be cancelled before its last try"
+            exit 1
+          fi
+          HEADERS=$(mktemp)
           ATTEMPT=0
-          while true; do
+          listed() {
+            local body
             ATTEMPT=$((ATTEMPT + 1))
-            BODY=$(curl -sS --max-time 15 "$URL" || true)
-            if [[ -n "$BODY" ]] && echo "$BODY" | jq -e --arg p "$PACKAGE" --arg v "$VERSION" \
-                '.packages[$p] | map(.version == $v or .version == ("v" + $v)) | any' \
-                >/dev/null 2>&1; then
-              echo "Packagist lists $VERSION (attempt $ATTEMPT)"
-              exit 0
-            fi
-            if [[ $(date +%s) -ge $DEADLINE ]]; then
-              echo "::error::Timed out waiting for Packagist to list $VERSION"
+            : > "$HEADERS"
+            body=$(curl -sS --max-time 15 -D "$HEADERS" "$URL" || true)
+            jq -e --arg p "$PACKAGE" --arg v "$VERSION" \
+              '.packages[$p] | map(.version == $v or .version == ("v" + $v)) | any' \
+              >/dev/null 2>&1 <<< "$body" || return 1
+            echo "Packagist lists $VERSION (attempt $ATTEMPT)"
+          }
+          DEADLINE=$(( $(date +%s) + TIMEOUT_MINUTES * 60 ))
+          while ! listed; do
+            LEFT=$(( DEADLINE - $(date +%s) ))
+            if (( LEFT <= 0 )); then
+              echo "::notice::Packagist does not list $VERSION after $TIMEOUT_MINUTES minutes. The answer can be an old copy of its cache, so the last try follows in $CACHE_MINUTES minutes."
+              sleep $(( CACHE_MINUTES * 60 ))
+              if listed; then exit 0; fi
+              MODIFIED=$(sed -n 's/\r$//; s/^last-modified: *//Ip' "$HEADERS")
+              echo "::error::Timed out waiting for Packagist to list $VERSION. The last answer of $URL was modified: ${MODIFIED:-unknown}"
               exit 1
             fi
-            echo "Attempt $ATTEMPT: version not yet visible, retrying in ${POLL_INTERVAL}s"
-            sleep "$POLL_INTERVAL"
+            # The interval can be a fraction, which bash cannot compare.
+            WAIT="$POLL_INTERVAL"
+            (( 10#${POLL_INTERVAL%%.*} < LEFT )) || WAIT="$LEFT"
+            echo "Attempt $ATTEMPT: version not yet visible, retrying in ${WAIT}s"
+            sleep "$WAIT"
           done
