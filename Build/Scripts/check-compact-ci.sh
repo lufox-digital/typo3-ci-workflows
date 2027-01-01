@@ -8,7 +8,7 @@ set -euo pipefail
 
 resolve_codecov_fixture_resources() {
     local resource resolved
-    for resource in CODECOV_FIXTURE_PYTHON CODECOV_FIXTURE_ACTION_DIR; do
+    for resource in CODECOV_FIXTURE_PYTHON CODECOV_FIXTURE_ACTION_REPO; do
         if [[ -n "${!resource:-}" ]]; then
             if [[ ! -e "${!resource}" ]]; then
                 printf '%s must name an existing prepared resource: %s\n' "$resource" "${!resource}" >&2
@@ -58,26 +58,26 @@ touch "$TMP/prepared-env/bin/python"
 ln -s "$TMP/prepared-env" "$TMP/relative-caller/.venv"
 if (
     cd "$TMP/relative-caller" || exit 1
-    export CODECOV_FIXTURE_PYTHON=.venv/bin/python CODECOV_FIXTURE_ACTION_DIR=action
+    export CODECOV_FIXTURE_PYTHON=.venv/bin/python CODECOV_FIXTURE_ACTION_REPO=action
     resolve_codecov_fixture_resources || exit 1
     [[ "$CODECOV_FIXTURE_PYTHON" == "$TMP/relative-caller/.venv/bin/python" ]] || exit 1
-    [[ "$CODECOV_FIXTURE_ACTION_DIR" == "$TMP/relative-caller/action" ]] || exit 1
+    [[ "$CODECOV_FIXTURE_ACTION_REPO" == "$TMP/relative-caller/action" ]] || exit 1
     resolve_codecov_fixture_resources || exit 1
     [[ "$CODECOV_FIXTURE_PYTHON" == "$TMP/relative-caller/.venv/bin/python" ]] || exit 1
-    [[ "$CODECOV_FIXTURE_ACTION_DIR" == "$TMP/relative-caller/action" ]] || exit 1
-    unset CODECOV_FIXTURE_PYTHON CODECOV_FIXTURE_ACTION_DIR
+    [[ "$CODECOV_FIXTURE_ACTION_REPO" == "$TMP/relative-caller/action" ]] || exit 1
+    unset CODECOV_FIXTURE_PYTHON CODECOV_FIXTURE_ACTION_REPO
     resolve_codecov_fixture_resources || exit 1
-    [[ ! -v CODECOV_FIXTURE_PYTHON && ! -v CODECOV_FIXTURE_ACTION_DIR ]] || exit 1
+    [[ ! -v CODECOV_FIXTURE_PYTHON && ! -v CODECOV_FIXTURE_ACTION_REPO ]] || exit 1
 ); then
     pass 'prepared paths preserve relative, absolute, venv-symlink and unset behavior'
 else
     fail 'prepared resource paths changed meaning before the cwd change'
 fi
 
-for resource in CODECOV_FIXTURE_PYTHON CODECOV_FIXTURE_ACTION_DIR; do
+for resource in CODECOV_FIXTURE_PYTHON CODECOV_FIXTURE_ACTION_REPO; do
     if (
         cd "$TMP/relative-caller" || exit 1
-        export CODECOV_FIXTURE_PYTHON=.venv/bin/python CODECOV_FIXTURE_ACTION_DIR=action
+        export CODECOV_FIXTURE_PYTHON=.venv/bin/python CODECOV_FIXTURE_ACTION_REPO=action
         printf -v "$resource" '%s' missing-parent/deeper/resource
         if resolve_codecov_fixture_resources 2>/dev/null; then
             exit 1
@@ -91,7 +91,7 @@ for resource in CODECOV_FIXTURE_PYTHON CODECOV_FIXTURE_ACTION_DIR; do
 done
 
 if (
-    export CODECOV_FIXTURE_PYTHON="$TMP/prepared-env/bin/python" CODECOV_FIXTURE_ACTION_DIR="$TMP/relative-caller/action"
+    export CODECOV_FIXTURE_PYTHON="$TMP/prepared-env/bin/python" CODECOV_FIXTURE_ACTION_REPO="$TMP/relative-caller/action"
     realpath() { return 57; }
     status=0
     resolve_codecov_fixture_resources || status=$?
