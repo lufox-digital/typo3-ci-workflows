@@ -30,6 +30,12 @@ BUNDLE_URL='https://semgrep.dev/c/p/default'
 die() { printf '%s\n' "${1}" >&2; exit 1; }
 [[ -f "${WORKFLOW}" ]] || die "${WORKFLOW}: not found"
 
+# git fetch starts a detached maintenance run, which still writes into a clone
+# while the trap deletes it: rm then fails, and so does the script.
+export GIT_CONFIG_COUNT=2
+export GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
+export GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 
