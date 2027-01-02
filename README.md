@@ -685,6 +685,22 @@ Whatever `opengrep-config` says, the scan excludes the registry rule `php.lang.s
 
 To move a pin, Renovate opens a pull request and does not merge it. Run `Build/Scripts/refresh-opengrep-rules.sh .github/workflows/security.yml` on that branch: it rebuilds the list of rule files and `RULES_DIGEST` from the registry's current `p/default`, and refuses when the pinned commits do not reproduce it. If the new commits add, rename or remove a rule file of the list, the job fails until then, because the fetched rules no longer match `RULES_DIGEST`. A change inside a listed rule keeps its id: the job passes, and the pull request's diff shows only the new commit id. The script therefore ends by listing the listed rule files whose content differs between the pins on `main` and the new ones; review those before merging (for `5a8a6be` → `2fc50a25` it lists `php/lang/security/exec-use.yaml`, the change behind #292). The same script takes up rules the registry adds to `p/default`.
 
+Steps for an open Renovate pull request that moves a pin. They need no runner and no decision as long as the last step finds nothing:
+
+1. On that branch, run the script. Without a diff in `FILES` and `RULES_DIGEST`, no rule enters or leaves the gate.
+2. Read the content of the rule files that the script lists, in both commits. Note the severity, the languages and what the new version matches in addition. `WARNING` and `ERROR` block the callers.
+3. Find the callers: search the organization for `typo3-ci-workflows/.github/workflows/security.yml` in `.github/workflows`.
+4. Put the old and the new version of the listed files, and the files of rules that enter, into two directories. Scan a fresh clone of each caller with both, with the `OPENGREP_VERSION` of the workflow: `opengrep scan --config DIR --severity WARNING --severity ERROR --no-rewrite-rule-ids --json .`
+5. Scan a file with known-bad examples too. Without a finding there, the result of step 4 proves nothing.
+6. Compare the findings. None in addition: merge the pull request after its review. Otherwise repair the callers first, or write down per finding why it does not apply, and merge after that.
+
+Code that uses a smaller key on purpose, for example RSA with 2048 bits or the curve P-256 because a standard demands it, is blocked too. Mark that line with the full id of the rule from the report, and write the reason above it:
+
+```python
+# RFC 7518 defines ES256 with the curve P-256.
+key = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
+```
+
 ### Minimal caller
 
 ```yaml
