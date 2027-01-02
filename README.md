@@ -690,7 +690,18 @@ Steps for an open Renovate pull request that moves a pin. They need no runner an
 1. On that branch, run the script. Without a diff in `FILES` and `RULES_DIGEST`, no rule enters or leaves the gate.
 2. Read the content of the rule files that the script lists, in both commits. Note the severity, the languages and what the new version matches in addition. `WARNING` and `ERROR` block the callers.
 3. Find the callers: search the organization for `typo3-ci-workflows/.github/workflows/security.yml` in `.github/workflows`.
-4. Put the old and the new version of the listed files, and the files of rules that enter, into two directories. Scan a fresh clone of each caller with both, with the `OPENGREP_VERSION` of the workflow: `opengrep scan --config DIR --severity WARNING --severity ERROR --no-rewrite-rule-ids --json .`
+4. Put the old and the new version of the listed files, and the files of rules that enter, into the directories `old` and `new`, each with its path as in `FILES`. Give the rules the ids that the workflow gives them, because a `nosemgrep` comment names that id:
+
+   ```bash
+   for v in old new; do
+       (cd "$v" && find . -name '*.yaml' -printf '%P\0' | xargs -0 yq e -o json -I0 '{"file": filename, "rules": .rules}') \
+           | jq -s '{rules: [.[] | (.file | sub("\\.ya?ml$"; "") | split("/")) as $p
+               | (($p[:-1] + [$p[-1] | ascii_downcase]) | join(".")) as $prefix
+               | .rules[] | .id = $prefix + "." + .id]}' > "$v.yaml"
+   done
+   ```
+
+   Scan a fresh clone of each caller with `old.yaml` and with `new.yaml`, with the `OPENGREP_VERSION` of the workflow: `opengrep scan --config FILE --severity WARNING --severity ERROR --no-rewrite-rule-ids --json .`
 5. Scan a file with known-bad examples too. Without a finding there, the result of step 4 proves nothing.
 6. Compare the findings. None in addition: merge the pull request after its review. Otherwise repair the callers first, or write down per finding why it does not apply, and merge after that.
 
